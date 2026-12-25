@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { apply } from '../index.js'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -67,7 +68,27 @@ function makeHarness() {
   const routes = new Map()
   const sessions = new Map()
   const agents = new Map()
+  const attachmentObjects = new Map()
+  const stagedFiles = new Map()
   let currentInitiator
+
+  const attachmentsService = {
+    async readImage(ref) {
+      const data = attachmentObjects.get('image:' + ref.attachmentId)
+      if (!data) throw new Error('stored image is missing')
+      return { ref, data: new Uint8Array(data) }
+    },
+    async *readFileStream(ref) {
+      const data = attachmentObjects.get('file:' + ref.attachmentId)
+      if (!data) throw new Error('stored file is missing')
+      if (data.length > 3) {
+        yield new Uint8Array(data.subarray(0, 3))
+        yield new Uint8Array(data.subarray(3))
+      } else if (data.length > 0) {
+        yield new Uint8Array(data)
+      }
+    },
+  }
 
   const ctx = {
     logger: { warn() {}, info() {}, debug() {} },
@@ -126,7 +147,38 @@ function makeHarness() {
         agent.session.append('command/run', {
           commandId, name: match[1], args: rawInput, source: { kind: 'user' },
         })
-        const result = await definition.handler({ commandId, agent, rawInput, attachments: attachments ?? [], signal })
+        const submitted = attachments ?? []
+        let admitted = []
+        try {
+          admitted = submitted.map((attachment) => {
+            if (attachment && attachment.attachment) return attachment
+            if (attachment.type === 'image') {
+              const data = Buffer.from(attachment.data, 'base64')
+              const digest = createHash('sha256').update(data).digest('hex')
+              const attachmentId = 'sha256:' + digest
+              const ref = {
+                attachmentId,
+                mediaType: attachment.mediaType,
+                bytes: data.length,
+                width: 640,
+                height: 480,
+                ...(attachment.name ? { name: attachment.name } : {}),
+              }
+              attachmentObjects.set('image:' + attachmentId, data)
+              return { type: 'image', attachment: ref }
+            }
+            if (attachment.type === 'file') {
+              const ref = stagedFiles.get(attachment.receiptId)
+              if (!ref) throw new Error('File upload receipt is unknown for this session.')
+              return { type: 'file', attachment: ref }
+            }
+            throw new Error('unsupported submitted attachment')
+          })
+        } catch (error) {
+          agent.session.append('command/done', { commandId, kind: 'error', text: String(error.message ?? error) })
+          return { commandId, result: { kind: 'error', text: String(error.message ?? error) } }
+        }
+        const result = await definition.handler({ commandId, agent, rawInput, attachments: admitted, signal })
         agent.session.append('command/done', {
           commandId, kind: result.kind, ...(result.text === undefined ? {} : { text: result.text }),
         })
@@ -143,6 +195,7 @@ function makeHarness() {
       register(route) { routes.set(route.path, route); return () => { routes.delete(route.path) } },
     },
   }
+  ctx.attachments = attachmentsService
 
   function makeSession(id = 's1') {
     const session = {
@@ -217,9 +270,49 @@ function makeHarness() {
     return { code: res.statusCode, body: response }
   }
 
+  async function attachmentRoute(query, method = 'GET') {
+    const route = routes.get('/inspiration-board/attachment')
+    assert.ok(route, 'attachment route registered')
+    const search = new URLSearchParams(query).toString()
+    const req = { method, url: `/inspiration-board/attachment?${search}` }
+    const chunks = []
+    let ended = false
+    const res = {
+      statusCode: 0,
+      headers: {},
+      headersSent: false,
+      destroyed: false,
+      setHeader(name, value) { this.headers[name.toLowerCase()] = value },
+      write(chunk) {
+        this.headersSent = true
+        chunks.push(Buffer.from(chunk))
+        return true
+      },
+      end(body) {
+        this.headersSent = true
+        ended = true
+        if (body !== undefined && body !== null) chunks.push(Buffer.from(body))
+      },
+      destroy() { this.destroyed = true },
+    }
+    await route.handler(req, res)
+    return { code: res.statusCode, headers: res.headers, body: Buffer.concat(chunks), ended }
+  }
+
+  function stageFile(receiptId, name, data) {
+    const bytes = Buffer.from(data)
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    const attachmentId = 'sha256:' + digest
+    const ref = { attachmentId, name, bytes: bytes.length }
+    attachmentObjects.set('file:' + attachmentId, bytes)
+    stagedFiles.set(receiptId, ref)
+    return ref
+  }
+
   return {
     ctx, listeners, commandDefs, tools, sections, routes, sessions, agents,
-    makeSession, makeAgent, setInitiator, preStep, turnStopping, status, stateRoute,
+    makeSession, makeAgent, setInitiator, preStep, turnStopping, status, stateRoute, attachmentRoute, stageFile,
+    attachmentObjects,
   }
 }
 
@@ -460,5 +553,277 @@ assert.match(toolResult.text, /已更新任务卡/)
 ackBoard = (await h.stateRoute('s3')).body.board
 assert.equal(ackBoard.applyRev, 1)
 assert.equal(ackBoard.appliedApplyRev, 1, 'a no-op update_card call still acknowledges the delivered update')
+
+// ---- attachments: command capability, deferred add, durable refs and delivery ----
+assert.equal(h.commandDefs.get('inspire').input.attachments, true, 'inspire command advertises attachment input')
+assert.equal(h.routes.get('/inspiration-board/state').auth, 'required')
+assert.equal(h.routes.get('/inspiration-board/attachment').auth, 'required')
+
+const attSession = h.makeSession('att1')
+const attAgent = h.makeAgent('att1', attSession)
+h.setInitiator(attAgent)
+attAgent.status = 'running'
+
+const file1Bytes = Buffer.from('验收清单正文，不应进入会话日志')
+const file1Ref = h.stageFile('receipt-notes', '验收清单.txt', file1Bytes)
+const imageBytes = Buffer.from('fake-png-bytes')
+const imageMediaType = 'image/png'
+const imageBase64 = imageBytes.toString('base64')
+
+let attExecution = await h.ctx.commands.execute(
+  attAgent,
+  '/inspire ' + JSON.stringify({
+    op: 'inspire.add', by: 'user', text: '根据截图和清单调整页面',
+    deferAttachments: true, attachmentCount: 2,
+  }),
+  [
+    { type: 'file', receiptId: 'receipt-notes' },
+    { type: 'image', mediaType: imageMediaType, data: imageBase64, name: '参考截图.png' },
+  ],
+  new AbortController().signal,
+)
+assert.equal(attExecution.result.kind, 'success')
+let attBoard = (await h.stateRoute('att1')).body.board
+assert.equal(attBoard.version, 2)
+assert.equal(attBoard.rev, 1, 'a deferred add is applied exactly once')
+assert.equal(attBoard.applyRev, 1)
+assert.equal(attBoard.deliveredApplyRev, 0)
+assert.equal(attBoard.tasks.length, 1)
+assert.equal(attBoard.tasks[0].title, '根据截图和清单调整页面')
+let attItem = attBoard.tasks[0].inspirations[0]
+assert.equal(attItem.id, 'insp-2')
+assert.equal(attItem.attachments.length, 2)
+assert.deepEqual(attItem.attachments[0], {
+  type: 'file',
+  attachment: { attachmentId: file1Ref.attachmentId, name: '验收清单.txt', bytes: file1Bytes.length },
+})
+assert.deepEqual(attItem.attachments[1], {
+  type: 'image',
+  attachment: {
+    attachmentId: 'sha256:' + createHash('sha256').update(imageBytes).digest('hex'),
+    mediaType: imageMediaType, bytes: imageBytes.length, width: 640, height: 480, name: '参考截图.png',
+  },
+})
+assert.equal(attAgent.injects.length, 1, 'running agent receives the attached update without wake')
+assert.equal(attAgent.inbox.nextStep.length, 1)
+let attachedInjected = attAgent.inbox.nextStep[0]
+assert.deepEqual(attachedInjected.content.map(block => block.type), ['text', 'file', 'image'])
+assert.deepEqual(attachedInjected.content[1], attItem.attachments[0])
+assert.deepEqual(attachedInjected.content[2], attItem.attachments[1])
+assert.match(attachedInjected.content[0].text, /验收清单\.txt/)
+assert.match(attachedInjected.content[0].text, /参考截图\.png/)
+assert.match(attachedInjected.content[0].text, /640×480/)
+const attLog = JSON.stringify(attSession.events)
+assert.ok(!attLog.includes(imageBase64), 'inline image base64 never enters the session log')
+assert.ok(!attLog.includes(file1Bytes.toString('utf8')), 'file bytes never enter the session log')
+assert.ok(!attLog.includes('fileHostPath'), 'local storage paths never enter the session log')
+const hiddenRuns = attSession.events.filter(event => event.type === 'command/run' && event.data.name === 'inspire')
+assert.equal(hiddenRuns.length, 2, 'outer deferred command plus one hidden completion command')
+assert.equal(JSON.parse(hiddenRuns[1].data.args).hidden, true)
+assert.equal(JSON.parse(hiddenRuns[1].data.args).attachments.length, 2)
+
+const attClaimed = attAgent.inbox.nextStep.splice(0)
+attAgent.inbox.clear()
+await h.preStep(attAgent, attClaimed)
+attBoard = (await h.stateRoute('att1')).body.board
+assert.equal(attBoard.deliveredApplyRev, 1)
+const attInspId = attItem.id
+
+// ---- panel-style upload: attach more files to an existing inspiration --------
+const file2Bytes = Buffer.from('# 规格\n\n- 保留现有 API\n- 新增附件预览\n')
+const file2Ref = h.stageFile('receipt-spec', '规格.md', file2Bytes)
+attExecution = await h.ctx.commands.execute(
+  attAgent,
+  '/inspire ' + JSON.stringify({
+    op: 'inspire.attach', by: 'user', id: attInspId, deferAttachments: true, attachmentCount: 1,
+  }),
+  [{ type: 'file', receiptId: 'receipt-spec' }],
+  new AbortController().signal,
+)
+assert.equal(attExecution.result.kind, 'success')
+attBoard = (await h.stateRoute('att1')).body.board
+attItem = attBoard.tasks[0].inspirations[0]
+assert.equal(attBoard.rev, 2)
+assert.equal(attBoard.applyRev, 2)
+assert.deepEqual(attItem.attachments.map(block => block.attachment.name), ['验收清单.txt', '参考截图.png', '规格.md'])
+assert.equal(attItem.attachments[2].attachment.bytes, file2Bytes.length)
+attachedInjected = attAgent.inbox.nextStep[0]
+assert.deepEqual(attachedInjected.content.map(block => block.type), ['text', 'file', 'image', 'file'])
+assert.match(attachedInjected.content[0].text, /规格\.md/)
+assert.equal(attAgent.injects.length, 2, 'new attachment update is coalesced through inject')
+assert.equal(attAgent.inbox.nextStep.length, 1)
+
+// ---- detach, withdraw and restore keep delivered attachment blocks honest ----
+attExecution = await h.ctx.commands.execute(
+  attAgent,
+  '/inspire ' + JSON.stringify({
+    op: 'inspire.detach', by: 'user', id: attInspId, type: 'file',
+    attachmentId: file1Ref.attachmentId, name: file1Ref.name,
+  }),
+  [],
+  new AbortController().signal,
+)
+assert.equal(attExecution.result.kind, 'success')
+attBoard = (await h.stateRoute('att1')).body.board
+attItem = attBoard.tasks[0].inspirations[0]
+assert.equal(attBoard.applyRev, 3)
+assert.deepEqual(attItem.attachments.map(block => block.attachment.name), ['参考截图.png', '规格.md'])
+attachedInjected = attAgent.inbox.nextStep[0]
+assert.deepEqual(attachedInjected.content.map(block => block.type), ['text', 'image', 'file'])
+assert.deepEqual(attachedInjected.content[1].attachment, attItem.attachments[0].attachment)
+assert.ok(!attachedInjected.content[0].text.includes('验收清单.txt'), 'detached attachment is no longer described')
+
+attExecution = await h.ctx.commands.execute(
+  attAgent, '/inspire ' + JSON.stringify({ op: 'inspire.withdraw', by: 'user', id: attInspId }), [], new AbortController().signal,
+)
+assert.equal(attExecution.result.kind, 'success')
+attBoard = (await h.stateRoute('att1')).body.board
+assert.equal(attBoard.applyRev, 4)
+attachedInjected = attAgent.inbox.nextStep[0]
+assert.deepEqual(attachedInjected.content.map(block => block.type), ['text'], 'withdrawn inspiration attachments are not sent')
+assert.match(attachedInjected.content[0].text, /已撤回或被删除/)
+
+attExecution = await h.ctx.commands.execute(
+  attAgent, '/inspire ' + JSON.stringify({ op: 'inspire.restore', by: 'user', id: attInspId }), [], new AbortController().signal,
+)
+assert.equal(attExecution.result.kind, 'success')
+attBoard = (await h.stateRoute('att1')).body.board
+attItem = attBoard.tasks[0].inspirations[0]
+attachedInjected = attAgent.inbox.nextStep[0]
+assert.deepEqual(attachedInjected.content.map(block => block.type), ['text', 'image', 'file'], 'restore brings active attachments back')
+assert.equal(attBoard.applyRev, 5)
+assert.equal(attItem.attachments.length, 2)
+assert.equal(attBoard.tasks[0].inspirations.length, 1)
+
+// ---- attachment-only inspiration, title derivation and last-file guard -------
+const onlySession = h.makeSession('att2')
+const onlyAgent = h.makeAgent('att2', onlySession)
+h.setInitiator(onlyAgent)
+onlyAgent.status = 'running'
+const onlyBytes = Buffer.from([0, 1, 2, 255])
+const onlyRef = h.stageFile('receipt-only', '空白样例.bin', onlyBytes)
+const onlyExecution = await h.ctx.commands.execute(
+  onlyAgent,
+  '/inspire ' + JSON.stringify({ op: 'inspire.add', by: 'user', text: '', deferAttachments: true, attachmentCount: 1 }),
+  [{ type: 'file', receiptId: 'receipt-only' }],
+  new AbortController().signal,
+)
+assert.equal(onlyExecution.result.kind, 'success')
+let onlyBoard = (await h.stateRoute('att2')).body.board
+assert.equal(onlyBoard.tasks[0].title, '空白样例.bin')
+assert.equal(onlyBoard.tasks[0].inspirations[0].text, '')
+assert.equal(onlyBoard.tasks[0].inspirations[0].attachments[0].attachment.attachmentId, onlyRef.attachmentId)
+assert.deepEqual(onlyAgent.inbox.nextStep[0].content.map(block => block.type), ['text', 'file'])
+assert.match(onlyAgent.inbox.nextStep[0].content[0].text, /仅附件/)
+const onlyId = onlyBoard.tasks[0].inspirations[0].id
+const lastDetach = await h.ctx.commands.execute(
+  onlyAgent,
+  '/inspire ' + JSON.stringify({ op: 'inspire.detach', by: 'user', id: onlyId, type: 'file', attachmentId: onlyRef.attachmentId, name: onlyRef.name }),
+  [],
+  new AbortController().signal,
+)
+assert.equal(lastDetach.result.kind, 'error')
+assert.match(lastDetach.result.text, /直接删除/)
+onlyBoard = (await h.stateRoute('att2')).body.board
+assert.equal(onlyBoard.tasks[0].inspirations[0].attachments.length, 1)
+assert.equal(onlyBoard.tasks[0].inspirations[0].text, '')
+const textEdit = await h.ctx.commands.execute(
+  onlyAgent, '/inspire ' + JSON.stringify({ op: 'inspire.edit', by: 'user', id: onlyId, text: '附件旁的说明' }), [], new AbortController().signal,
+)
+assert.equal(textEdit.result.kind, 'success')
+const clearWithoutAttachment = await h.ctx.commands.execute(
+  onlyAgent, '/inspire ' + JSON.stringify({ op: 'inspire.edit', by: 'user', id: onlyId, text: '' }), [], new AbortController().signal,
+)
+assert.equal(clearWithoutAttachment.result.kind, 'success', 'text may be cleared while an attachment remains')
+onlyBoard = (await h.stateRoute('att2')).body.board
+assert.equal(onlyBoard.tasks[0].inspirations[0].text, '')
+assert.equal(onlyBoard.tasks[0].inspirations[0].attachments.length, 1)
+
+// ---- invalid attachment references are rejected without changing state ------
+const beforeInvalid = (await h.stateRoute('att1')).body.board
+const malformed = await h.ctx.commands.execute(
+  attAgent,
+  '/inspire ' + JSON.stringify({
+    op: 'inspire.add', by: 'user', text: '坏附件',
+    attachments: [{ type: 'file', attachment: { attachmentId: 'bad id', name: 'x', bytes: 1 } }],
+  }),
+  [],
+  new AbortController().signal,
+)
+assert.equal(malformed.result.kind, 'error')
+assert.match(malformed.result.text, /附件信息格式不正确/)
+assert.deepEqual((await h.stateRoute('att1')).body.board, beforeInvalid)
+
+// ---- authenticated attachment download/preview routes -----------------------
+const currentItem = beforeInvalid.tasks[0].inspirations[0]
+const imageRef = currentItem.attachments.find(block => block.type === 'image').attachment
+const fileRef = currentItem.attachments.find(block => block.type === 'file').attachment
+
+let attResponse = await h.attachmentRoute({
+  sessionId: 'att1', attachmentId: imageRef.attachmentId, type: 'image', name: imageRef.name,
+})
+assert.equal(attResponse.code, 200)
+assert.equal(attResponse.headers['content-type'], imageMediaType)
+assert.deepEqual(attResponse.body, imageBytes)
+assert.match(attResponse.headers['content-disposition'], /^inline;/)
+assert.match(attResponse.headers['content-disposition'], /filename\*=UTF-8''/)
+assert.equal(attResponse.headers['x-content-type-options'], 'nosniff')
+assert.equal(attResponse.headers['cache-control'], 'private, no-store')
+
+attResponse = await h.attachmentRoute({
+  sessionId: 'att1', attachmentId: imageRef.attachmentId, type: 'image', name: imageRef.name, download: '1',
+})
+assert.equal(attResponse.code, 200)
+assert.match(attResponse.headers['content-disposition'], /^attachment;/)
+assert.deepEqual(attResponse.body, imageBytes)
+
+attResponse = await h.attachmentRoute({
+  sessionId: 'att1', attachmentId: fileRef.attachmentId, type: 'file', name: fileRef.name,
+})
+assert.equal(attResponse.code, 200)
+assert.deepEqual(attResponse.body, file2Bytes, 'streamed file is served byte-for-byte across chunks')
+assert.equal(attResponse.headers['content-type'], 'application/octet-stream')
+assert.match(attResponse.headers['content-disposition'], /^attachment;/)
+assert.equal(attResponse.headers['content-length'], String(file2Bytes.length))
+assert.equal(attResponse.ended, true)
+
+attResponse = await h.attachmentRoute({
+  sessionId: 'att1', attachmentId: fileRef.attachmentId, type: 'file', name: fileRef.name,
+}, 'HEAD')
+assert.equal(attResponse.code, 200)
+assert.equal(attResponse.body.length, 0)
+assert.equal(attResponse.headers['content-length'], String(file2Bytes.length))
+
+attResponse = await h.attachmentRoute({
+  sessionId: 'att1', attachmentId: imageRef.attachmentId, type: 'image', name: imageRef.name,
+}, 'POST')
+assert.equal(attResponse.code, 405)
+assert.equal(attResponse.headers.allow, 'GET, HEAD')
+attResponse = await h.attachmentRoute({
+  sessionId: 's1', attachmentId: imageRef.attachmentId, type: 'image', name: imageRef.name,
+})
+assert.equal(attResponse.code, 404, 'another session cannot read this attachment')
+attResponse = await h.attachmentRoute({
+  sessionId: 'att1', attachmentId: imageRef.attachmentId, type: 'image', name: 'wrong.png',
+})
+assert.equal(attResponse.code, 404)
+attResponse = await h.attachmentRoute({
+  sessionId: 'att1', attachmentId: fileRef.attachmentId, type: 'image', name: fileRef.name,
+})
+assert.equal(attResponse.code, 404, 'a type mismatch cannot turn a file into an inline image')
+
+// Missing objects fail cleanly instead of returning partial or mislabeled data.
+h.attachmentObjects.delete('image:' + imageRef.attachmentId)
+attResponse = await h.attachmentRoute({
+  sessionId: 'att1', attachmentId: imageRef.attachmentId, type: 'image', name: imageRef.name,
+})
+assert.equal(attResponse.code, 404)
+assert.equal(JSON.parse(attResponse.body.toString('utf8')).ok, false)
+h.attachmentObjects.delete('file:' + fileRef.attachmentId)
+attResponse = await h.attachmentRoute({
+  sessionId: 'att1', attachmentId: fileRef.attachmentId, type: 'file', name: fileRef.name,
+})
+assert.equal(attResponse.code, 404)
+assert.equal(JSON.parse(attResponse.body.toString('utf8')).ok, false)
 
 console.log('host integration tests passed')

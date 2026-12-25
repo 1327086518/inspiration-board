@@ -18,6 +18,7 @@ Inspiration Board is an open-source project that turns a new idea — had while 
 
 - **Never interrupts the current output**: ideas and task-card edits are recorded while the AI is answering. DSH absorbs them at the next model step; the ChatGPT extension sends the update after the current answer ends.
 - **Structured task card + inspiration timeline**: title, goal, constraints, acceptance criteria, forbidden scope, priorities; every inspiration keeps its original text and can be edited, withdrawn, restored, or deleted.
+- **Image and file attachments**: Inspiration mode accepts images (PNG / JPEG / WebP / GIF) and arbitrary ordinary files. The task-card panel can also upload attachments, add files to an existing inspiration, remove one attachment, or download it with a click. Previews and downloads use an authenticated route; active attachments travel with the task update to the AI, while withdrawn or deleted inspirations stop delivering theirs.
 - **New ideas win, quietly**: delivered context tells the AI to keep unaffected work and revise only what is affected. Withdrawn, deleted, or manually edited items are not mechanically re-added.
 - **Editable fields**: list fields take one item per line; every manual change triggers a task update.
 - **Per-conversation persistence**: DSH folds state from existing session-log commands (no custom session event types); the ChatGPT extension stores cards in browser-local extension storage.
@@ -76,17 +77,18 @@ npm pack
 
 1. Open a main conversation. The composer tool row shows **Inspire** and **Task card**.
 2. While the AI is streaming or calling tools, turn on **Inspire**. The composer enters inspiration mode; any draft stays after the `/inspire` chip, with references, quotes, and line breaks intact.
-3. Type the new requirement and press Enter. The composer clears and leaves inspiration mode automatically. The idea goes to the task card and timeline, not to the chat as an ordinary message. Empty text is refused; attachments produce an explanation that inspiration mode is text-only.
+3. Type the new requirement and press Enter. You can attach images or files; an attachment-only inspiration is also accepted. The composer clears and leaves inspiration mode automatically. The idea and its attachments go to the task card and timeline, not to the chat as an ordinary message. Empty text without attachments is refused; while an attachment is still uploading or after an upload failure, the composer keeps the draft and attachments and shows a notice.
 4. Chat shows a compact **Task updated** marker. The AI receives the latest card at its next model step, keeps unaffected work, and revises what is affected without a spoken acknowledgement. If the idea arrives just as the turn is closing, the current output finishes naturally and the next step continues with the update.
 5. Click the marker or **Task card** to open the floating panel. The timeline comes first; the clicked update is scrolled into view and highlighted. Card fields and archived cards follow.
-6. Edit a field with **Edit** and save with **Save**. List fields take one item per line. Every manual edit is synced to the AI immediately as a task update.
-7. Inspirations can be edited, withdrawn, restored, or deleted (deletion asks for confirmation). Withdrawn items stay in the timeline with a strike-through and are inactive.
-8. Panel status:
+6. The panel can manage attachments directly: **Upload attachments** at the top of the timeline creates a new inspiration with attachments (text optional); on each active inspiration, **Add attachments** adds more images or files, **Remove attachment** detaches one item, and clicking an image thumbnail or file card downloads it. Each inspiration holds at most 20 attachments.
+7. Edit a field with **Edit** and save with **Save**. List fields take one item per line. Every manual edit is synced to the AI immediately as a task update.
+8. Inspirations can be edited, withdrawn, restored, or deleted (deletion asks for confirmation). Withdrawn items stay in the timeline with a strike-through and are inactive. Withdrawn, deleted, or removed attachments are no longer delivered with task updates.
+9. Panel status:
    - **AI receives this next**: recorded, not yet in model-visible history.
    - **Delivered to AI · awaiting apply**: the update message is in model history, but the AI has not yet called the card tool.
    - **Applied to task card**: the AI has called `inspiration_board` to merge or confirm the card.
    - **Saved**: no pending update, or the conversation is not live.
-9. Typing `/inspire some idea` manually works as a plain-text fallback.
+10. Typing `/inspire some idea` manually works as a plain-text fallback.
 
 ### DSH task switching
 
@@ -111,11 +113,11 @@ Ordinary messages still use DSH’s normal delivery behavior. For each ordinary 
 
 ## Persistence and scope
 
-- **DSH**: task-card operations are recorded in DSH session-log command events (`command/run` / `command/done` for `inspire`), with no custom event types. Reload, reopen, and cold reads rebuild the same card. Cards belong to their conversation.
+- **DSH**: task-card operations are recorded in DSH session-log command events (`command/run` / `command/done` for `inspire`), with no custom event types. Reload, reopen, and cold reads rebuild the same card. Attachments are stored in the log only as durable DSH attachment references — never as base64 or host absolute paths; images and ordinary files live on this machine under DSH’s own `~/.dsh/attachments` store. Cards belong to their conversation.
 - **ChatGPT**: cards live in browser `chrome.storage.local`, keyed by conversation path. They do not sync across devices; clearing extension data removes them.
 - **DSH subagent isolation**: subagent sessions get no card, guidance, or reminder, and tool calls from them are refused.
 - **ChatGPT extension**: no telemetry, no third-party upload, no account credentials. Automatic sending depends on page structure and selectors; on failure content is retained and can be copied or sent manually.
-- Both frontends accept plain text only. Do not put content in a ChatGPT task card that you do not want ChatGPT to see.
+- The DSH side accepts text, images, and ordinary file attachments; the ChatGPT extension remains plain text only. Attachments stay on this machine and are made readable to the AI, so do not upload content you do not want the model to read.
 
 ## Overwrite protection
 
@@ -132,8 +134,8 @@ npm test         # DSH Host integration + DSH Client smoke + ChatGPT extension c
 npm pack         # build the DSH plugin package; prepack runs check and test
 ```
 
-- [Host integration tests](test/host-integration.test.mjs): minimal Cordis/Agent/Inbox mocks covering card creation, AI card updates, inspiration add/coalescing, delivery watermarks, delivered vs applied state, stale/wrong-task save rejection, edit/withdraw/restore/delete, turn-stopping steering, idle wake, no wake after abort, subagent isolation, and no-op acknowledgement.
-- [Client smoke tests](test/client-smoke.test.mjs): conversation definitions for the marker and hidden context, control rendering and claim creation, chip-only exit without flattening the draft, attachment explanation, and panel loading/empty/error/loaded/awaiting/applied rendering.
+- [Host integration tests](test/host-integration.test.mjs): minimal Cordis/Agent/Inbox mocks covering card creation, AI card updates, inspiration add/coalescing, delivery watermarks, delivered vs applied state, stale/wrong-task save rejection, edit/withdraw/restore/delete, turn-stopping steering, idle wake, no wake after abort, subagent isolation, and no-op acknowledgement; attachment coverage includes deferred commit, attach/detach, attachment-only inspirations, no raw bytes in the log, attachment blocks in updates, withdraw/restore, and authenticated download routes.
+- [Client smoke tests](test/client-smoke.test.mjs): conversation definitions for the marker and hidden context, control rendering and claim creation, chip-only exit without flattening the draft, entering/submitting inspiration mode with attachments, direct panel uploads of images and ordinary files, the two-step attachment removal confirmation, the over-limit delivery notice, and attachment-card plus loading/empty/error/loaded/awaiting/applied rendering.
 - [ChatGPT extension core tests](chatgpt-extension/test/core.test.js): eight cases covering card create/update, inspiration withdraw/restore/delete, blank task not auto-sent, delivery watermark, Chinese/English prompt content excluding withdrawn text, and manifest/resource self-checks.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for event flow and state machines (Chinese). Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md); security reports follow [SECURITY.md](SECURITY.md).
@@ -142,6 +144,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for event flow and state machin
 
 - The self-contained Node tests can be repeated locally or in any CI (`npm test`, Node 20+).
 - In the author’s environment (DSH Desktop 0.3.0-rc.5), the plugin was installed and enabled at runtime, the `inspiration_board` tool read and wrote cards successfully, and the three client slots `inspiration-board.controls`, `inspiration-update`, and `inspiration-board.panel` were inspected as `active`. A real inspiration was also sent through the UI and arrived as a step-boundary update in the AI context.
+- The attachment update was exercised in the real DSH Desktop window: a 360×180 PNG and a 90-byte UTF-8 text file were uploaded from the task-card panel; both attachment cards and the image thumbnail rendered, and the task update reached the AI context with image and file blocks. Saving the text attachment produced a byte-identical SHA-256. Deleting the test inspiration returned the timeline to zero. The composer attachment path is covered by automated tests and was not separately exercised as a live message.
 - **ChatGPT extension**: `core.js` card model/prompt generation/manifest resources are covered by Node tests; `content.js` passed syntax checks and code review. **The author’s environment cannot sign in to a live ChatGPT page, so DOM injection and automatic sending have not been verified end-to-end on live chatgpt.com.** Different ChatGPT versions, themes, languages, or redesigns may affect auto-send; use the panel’s copy/manual fallback on failure and report issues with reproduction details.
 - Pixel-level appearance and every model’s adherence to prompt guidance are not covered by automated tests. After installing, send one real inspiration as described under “Verify the installation”.
 
@@ -149,7 +152,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for event flow and state machin
 
 - **DSH plugin** uses DSH 0.3.0-rc.5 extension points (`slots`, `uiConversation.events`, `ctx.commands`, `ctx.sessionData`, `agent.inject/steer/turn-stopping`, etc.); future DSH releases may require adaptation. Task switching and card maintenance rely on the model following tool guidance; the delivered/applied status distinction makes that visible.
 - **ChatGPT extension** is not same-turn injection: ChatGPT’s web app exposes no such public interface, so it continues after the current answer ends, and the update appears as a normal user message. Task-card fields are user-maintained (ChatGPT cannot call the extension’s tool to write fields back). Auto-send depends on DOM selectors and may break after a redesign. Chromium desktop only; manually loaded in developer mode; not on the Chrome Web Store.
-- Inspiration input is plain text on both frontends.
+- **DSH attachment scope**: image formats and admission limits come from DSH’s own attachment support (by default PNG / JPEG / WebP / GIF, subject to per-image byte, pixel, and image-batch limits). Other files are stored byte-for-byte with no type whitelist. Each inspiration holds at most 20 attachments. To keep one model request bounded, a single task update carries at most the 16 most recent images and 48 files; all remaining active attachments stay in the task card and are listed by name. Attachment objects stay on this machine and DSH does not garbage-collect them automatically; withdrawing, deleting, or removing only drops the reference and stops delivery.
+- Inspiration input on the ChatGPT extension remains plain text only.
 - The DSH plugin is main-conversation only.
 
 ## Repository layout

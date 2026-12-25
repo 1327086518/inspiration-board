@@ -4,6 +4,40 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- DSH attachments for inspirations: upload images and ordinary files directly from the task-card
+  panel, add attachments to an active inspiration, detach one attachment, preview image thumbnails,
+  and download files through an authenticated route.
+- Inspiration mode in the DSH composer now declares and forwards attachments. Text plus attachments
+  and attachment-only inspirations are both accepted; the built-in upload progress, retry, and
+  draft-retention behavior stays in charge until the host accepts the update.
+- Durable attachment references in the board log, bounded per inspiration (20) and per delivered
+  update (16 most recent images, 48 files), with honest delivery: active attachments travel as
+  native image/file blocks, while withdrawn, deleted, or detached attachments are omitted.
+- Attachment cards in the timeline, bilingual labels, error feedback for failed uploads/downloads,
+  and authenticated, session-scoped streaming preview/download endpoints with `nosniff` and safe
+  `Content-Disposition` handling.
+
+### Changed
+
+- Board state version is now 2. Older task cards without `attachments` remain readable.
+- `inspire` command accepts DSH-admitted attachments through a deferred visible command followed by
+  one hidden command carrying only durable references; raw bytes, base64, and host paths never enter
+  the session log.
+- English and Chinese documentation now distinguish DSH attachment support from the ChatGPT
+  extension, which remains plain text only.
+
+### Tests
+
+- Host integration tests cover deferred attachment commit, attach/detach, attachment-only
+  inspirations, log redaction, delivery blocks, withdraw/restore behavior, invalid references, and
+  preview/download routes (including missing objects and cross-session denial).
+- Client smoke tests cover composer attachments, panel uploads, attachment-only submission, the
+  two-step removal confirmation, the over-limit delivery notice, and attachment card rendering.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added

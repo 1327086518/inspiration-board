@@ -76,10 +76,12 @@ assert.ok(Array.isArray(plugin.inject))
 assert.ok(plugin.inject.includes('slots'))
 assert.ok(plugin.inject.includes('conversation'))
 assert.ok(plugin.inject.includes('remote.commands'))
+assert.ok(plugin.inject.includes('fileUpload'))
 
 const components = new Map()
 const definitions = new Map()
 let commandCalls = []
+let fileUploadCalls = []
 let lastBail = null
 let sessionFocused = 0
 const sessionNotices = []
@@ -88,6 +90,12 @@ const sessionInputMock = {
   notify(level, text) { sessionNotices.push({ level, text }) },
 }
 const conversationService = { input: { for() { return sessionInputMock } } }
+const fileUploadService = {
+  async upload(sessionId, file, name) {
+    fileUploadCalls.push({ sessionId, file, name })
+    return { ok: true, value: { receiptId: 'receipt-' + fileUploadCalls.length } }
+  },
+}
 const locale = {
   getLocale() { return { active: 'zh' } },
   subscribe() { return () => {} },
@@ -98,6 +106,7 @@ const ctx = {
   get(name) {
     if (name === 'locale') return locale
     if (name === 'conversation') return conversationService
+    if (name === 'fileUpload') return fileUploadService
     return undefined
   },
   effect(fn) {
@@ -218,6 +227,7 @@ plainButtons[0].props.onClick()
 assert.equal(lastBail.event, 'slash/input-begin-command')
 assert.equal(lastBail.payload.claim.name, 'inspire')
 assert.equal(lastBail.payload.claim.token, '/inspire ')
+assert.equal(lastBail.payload.claim.attachments, true, 'claimed inspiration mode accepts composer attachments')
 assert.deepEqual(lastBail.payload.span, { start: 0, end: 0, draftRev: 7 })
 assert.equal(sessionFocused, 1)
 assert.equal(setDraftValue, null)
@@ -236,6 +246,32 @@ const emptyOutcome = await lastBail.payload.claim.submit('   ', {}, [])
 assert.equal(emptyOutcome.kind, 'error')
 assert.equal(commandCalls.length, 1)
 
+// a claimed submission forwards the official serialized attachments and asks
+// the host to finish after admission; text and attachments both ride one update
+const submittedFile = { type: 'file', receiptId: 'receipt-from-composer' }
+const withFileOutcome = await lastBail.payload.claim.submit('带验收清单的灵感', {}, [submittedFile])
+assert.deepEqual(withFileOutcome, { kind: 'success' })
+assert.equal(commandCalls.length, 2)
+const filePayload = JSON.parse(commandCalls[1].line.slice('/inspire '.length))
+assert.deepEqual(filePayload, {
+  op: 'inspire.add', by: 'user', text: '带验收清单的灵感',
+  deferAttachments: true, attachmentCount: 1,
+})
+assert.deepEqual(commandCalls[1].attachments, [submittedFile])
+
+const submittedImage = { type: 'image', mediaType: 'image/png', data: 'YWJj', name: '截图.png' }
+const withImageOutcome = await lastBail.payload.claim.submit('   ', {}, [submittedImage])
+assert.deepEqual(withImageOutcome, { kind: 'success' }, 'an attachment-only inspiration is allowed')
+assert.equal(commandCalls.length, 3)
+const imagePayload = JSON.parse(commandCalls[2].line.slice('/inspire '.length))
+assert.deepEqual(imagePayload, {
+  op: 'inspire.add', by: 'user', text: '',
+  deferAttachments: true, attachmentCount: 1,
+})
+assert.deepEqual(commandCalls[2].attachments, [submittedImage])
+
+// --- placeholder for the attachment-enabled composer test ---
+
 // claimed state renders the active mode; clicking again strips the chip and keeps the typed text
 const inputClaimed = { phase: 'claimed', draft: '/inspire 草稿内容', draftRev: 8, attachmentIds: [], claim: { name: 'inspire', token: '/inspire ' }, queue: [] }
 const treeClaimed = controls({
@@ -253,8 +289,10 @@ assert.deepEqual(lastBail.payload.guard, { kind: 'span', span: { start: 0, end: 
 assert.equal(setDraftValue, null, 'leaving inspiration mode must not flatten the rich draft through setDraft')
 assert.equal(sessionFocused, 2)
 
-// an attachment does not silently disable the button; the user gets an explicit reason
+// attachments in the composer no longer block inspiration mode; the existing
+// draft attachments stay in place and are declared to the claim transaction
 lastBail = null
+const noticesBeforeAttachment = sessionNotices.length
 const inputWithAttachment = { ...inputPlain, attachmentIds: ['att-1'] }
 const treeAttachment = controls({
   sessionId: 's1',
@@ -265,9 +303,11 @@ const treeAttachment = controls({
 const attachmentButtons = findAll(treeAttachment, n => n.type === 'button')
 assert.equal(attachmentButtons[0].props.disabled, false)
 attachmentButtons[0].props.onClick()
-assert.equal(lastBail, null)
-assert.match(sessionNotices.at(-1).text, /只支持文字/)
-assert.match(attachmentButtons[0].props.title, /只支持文字/)
+assert.equal(lastBail.event, 'slash/input-begin-command')
+assert.equal(lastBail.payload.claim.attachments, true)
+assert.equal(sessionNotices.length, noticesBeforeAttachment, 'attachments no longer trigger a text-only notice')
+assert.match(attachmentButtons[0].props.title, /文字与附件/)
+assert.doesNotMatch(attachmentButtons[0].props.title, /只支持文字/)
 
 // ---- panel render (initial loading state) ---------------------------------
 const overlay = components.get('inspiration-board.panel')
@@ -281,8 +321,10 @@ assert.equal(dialog.props['aria-modal'], 'true')
 
 // ---- loaded task card, timeline, and archived card render ------------------
 const now = Date.now()
+const sampleImageId = 'sha256:' + 'a'.repeat(64)
+const sampleFileId = 'sha256:' + 'b'.repeat(64)
 const sampleBoard = {
-  version: 1, rev: 5, applyRev: 3, deliveredApplyRev: 2, appliedApplyRev: 2, activeTaskId: 'task-1', idSeq: 4,
+  version: 2, rev: 5, applyRev: 3, deliveredApplyRev: 2, appliedApplyRev: 2, activeTaskId: 'task-1', idSeq: 4,
   tasks: [
     {
       id: 'task-1', title: '登录页改版', goal: '把登录页改到可以上线',
@@ -290,7 +332,13 @@ const sampleBoard = {
       forbidden: ['不要改接口'], priorities: ['先跑通核心流程'],
       createdAt: now - 5000, updatedAt: now, archivedAt: null,
       inspirations: [
-        { id: 'insp-1', text: '主色改成青绿色', createdAt: now, updatedAt: now, status: 'active' },
+        {
+          id: 'insp-1', text: '主色改成青绿色', createdAt: now, updatedAt: now, status: 'active',
+          attachments: [
+            { type: 'image', attachment: { attachmentId: sampleImageId, mediaType: 'image/png', bytes: 2048, width: 640, height: 480, name: '参考截图.png' } },
+            { type: 'file', attachment: { attachmentId: sampleFileId, name: '验收清单.txt', bytes: 1536 } },
+          ],
+        },
         { id: 'insp-2', text: '旧的紫色方案', createdAt: now - 100, updatedAt: now - 50, status: 'withdrawn' },
       ],
     },
@@ -314,15 +362,80 @@ assert.match(loadedText, /撤回/)
 assert.match(loadedText, /恢复/)
 assert.match(loadedText, /历史任务卡（1）/)
 assert.match(loadedText, /AI 下一步接收/)
+assert.match(loadedText, /参考截图\.png/)
+assert.match(loadedText, /验收清单\.txt/)
+assert.match(loadedText, /1\.5 KB/)
 assert.ok(findAll(loadedTree, n => n.props && n.props['data-inspiration-timeline'] !== undefined).length === 1)
 assert.ok(findAll(loadedTree, n => n.props && n.props['data-inspiration-id'] === 'insp-1').length === 1)
+assert.equal(findAll(loadedTree, n => n.type === 'button' && /下载附件/.test(n.props.title || '')).length, 2, 'both attached cards render download controls')
+assert.equal(findAll(loadedTree, n => n.type === 'button' && n.props.title === '移除附件').length, 2, 'each active attachment exposes removal; withdrawn ones do not')
 assert.ok(findAll(loadedTree, n => n.type === 'textarea').length === 0, 'fields start in read mode')
+
+// ---- panel uploads: new inspiration, per-item image, and removal ------------
+const flush = () => new Promise(resolve => setTimeout(resolve, 0))
+const panelInputs = findAll(loadedTree, n => n.type === 'input' && n.props.type === 'file')
+assert.equal(panelInputs.length, 2, 'one panel-level picker plus one active-item picker')
+
+const notesFile = { name: '调研笔记.md', type: 'text/markdown', size: 2048 }
+panelInputs[0].props.onChange({ target: { files: [notesFile], value: 'C:\\fakepath\\调研笔记.md' } })
+await flush()
+assert.equal(fileUploadCalls.length, 1)
+assert.equal(fileUploadCalls[0].sessionId, 's1')
+assert.equal(fileUploadCalls[0].file, notesFile)
+assert.equal(fileUploadCalls[0].name, '调研笔记.md')
+assert.equal(commandCalls.length, 4)
+let panelPayload = JSON.parse(commandCalls[3].line.slice('/inspire '.length))
+assert.deepEqual(panelPayload, { op: 'inspire.add', by: 'user', text: '', deferAttachments: true, attachmentCount: 1 })
+assert.deepEqual(commandCalls[3].attachments, [{ type: 'file', receiptId: 'receipt-1' }])
+
+globalThis.FileReader = class {
+  readAsDataURL(file) {
+    this.result = 'data:' + file.type + ';base64,' + file.data
+    setTimeout(() => { if (typeof this.onload === 'function') this.onload() }, 0)
+  }
+}
+const loadedItem = findAll(loadedTree, n => n.props && n.props['data-inspiration-id'] === 'insp-1')[0]
+const itemFileInput = findAll(loadedItem, n => n.type === 'input' && n.props.type === 'file')[0]
+assert.ok(itemFileInput, 'active inspiration has an attachment picker')
+const imageFile = { name: '补充截图.png', type: 'image/png', data: 'YWJj' }
+itemFileInput.props.onChange({ target: { files: [imageFile], value: 'C:\\fakepath\\补充截图.png' } })
+await flush()
+assert.equal(fileUploadCalls.length, 1, 'supported images use the command inline-image path')
+assert.equal(commandCalls.length, 5)
+panelPayload = JSON.parse(commandCalls[4].line.slice('/inspire '.length))
+assert.deepEqual(panelPayload, { op: 'inspire.attach', by: 'user', id: 'insp-1', deferAttachments: true, attachmentCount: 1 })
+assert.deepEqual(commandCalls[4].attachments, [{ type: 'image', mediaType: 'image/png', data: 'YWJj', name: '补充截图.png' }])
+
+const removeButton = findAll(loadedItem, n => n.type === 'button' && n.props.title === '移除附件')[0]
+assert.ok(removeButton)
+removeButton.props.onClick()
+await flush()
+assert.equal(commandCalls.length, 5, 'the first click arms the two-step remove confirmation instead of detaching immediately')
+
+// ---- partial-delivery notice when active attachments exceed one update ----
+const manyImages = Array.from({ length: 17 }, (_, index) => ({
+  type: 'image',
+  attachment: {
+    attachmentId: 'sha256:' + String(index + 1).padStart(64, '0'),
+    mediaType: 'image/png', bytes: 1024, width: 640, height: 480, name: `批量截图-${index + 1}.png`,
+  },
+}))
+const manyBoard = {
+  ...sampleBoard,
+  tasks: sampleBoard.tasks.map((entry, index) => (index === 0
+    ? { ...entry, inspirations: [{ ...entry.inspirations[0], attachments: manyImages }] }
+    : entry)),
+}
+hookQueue = { values: [0, 0, { ...sampleData, board: manyBoard }, false, null, null, false, null], index: 0 }
+const manyTree = overlay({})
+assert.match(textOf(manyTree), /另有 1 个有效附件不会随本次消息发送/)
 
 // ---- empty board render ----------------------------------------------------
 hookQueue = { values: [0, 0, { ok: true, live: true, agentStatus: 'idle', board: { version: 1, rev: 0, applyRev: 0, deliveredApplyRev: 0, appliedApplyRev: 0, activeTaskId: null, tasks: [], idSeq: 0 }, now }, false, null, null, false, null], index: 0 }
 const emptyTree = overlay({})
 assert.match(textOf(emptyTree), /还没有任务卡/)
 assert.match(textOf(emptyTree), /已保存/)
+assert.match(textOf(emptyTree), /上传附件/)
 
 // ---- honest delivery status: delivered is not the same as applied ---------
 const deliveredData = { ...sampleData, agentStatus: 'idle', board: { ...sampleBoard, rev: 6, applyRev: 3, deliveredApplyRev: 3, appliedApplyRev: 2 } }

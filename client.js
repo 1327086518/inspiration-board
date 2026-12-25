@@ -1,4 +1,5 @@
 /* 灵感快线（Inspiration Board）browser half. */
+/* Composer + panel attachment upload, authenticated previews and downloads. */
 window.__ModuleLoader__.load({
   id: 'dsh-inspiration-board',
   factory(require) {
@@ -12,6 +13,10 @@ window.__ModuleLoader__.load({
     const UPDATE_SOURCE = 'inspiration-board-update'
     const REMINDER_SOURCE = 'inspiration-board-reminder'
     const LIST_FIELDS = ['constraints', 'acceptance', 'forbidden', 'priorities']
+    const IMAGE_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+    const MAX_ATTACHMENTS_PER_INSPIRATION = 20
+    const MAX_DELIVERY_IMAGES = 16
+    const MAX_DELIVERY_FILES = 48
 
     const DICT = {
       zh: {
@@ -19,16 +24,15 @@ window.__ModuleLoader__.load({
         inspire: '灵感',
         inspireOn: '灵感模式',
         taskCard: '任务卡',
-        toggleTitle: '开启灵感模式：输入框回车只更新任务，不打断 AI 当前输出',
-        toggleTitleRunning: '开启灵感模式：AI 正在执行，新想法会在下一步生效，不中断当前输出',
+        toggleTitle: '开启灵感模式：文字与附件回车只更新任务，不打断 AI 当前输出',
+        toggleTitleRunning: '开启灵感模式：AI 正在执行，新想法及附件会在下一步生效，不中断当前输出',
         exitTitle: '退出灵感模式（保留已输入的文字）',
         taskCardTitle: '查看当前对话的任务卡与灵感时间线',
-        hint: '写下新灵感，回车更新任务，不打断 AI',
+        hint: '写下新灵感，可附图片或文件，回车更新任务，不打断 AI',
         empty: '先写下你的灵感',
         unavailable: '当前输入框暂时不能切换到灵感模式',
         missingSessionInput: '当前输入框服务不可用，请稍后重试',
         submitFailed: '任务更新失败',
-        attachmentsUnsupported: '灵感模式只支持文字：请先移除输入框里的附件，再开启灵感模式',
         busyDisabled: '请等当前发送完成后再切换灵感模式',
         exitFailed: '暂时无法退出灵感模式，请按退格删除开头的灵感标记',
         editInspiration: '编辑灵感',
@@ -41,6 +45,8 @@ window.__ModuleLoader__.load({
         markerDeleted: '任务已更新 · 已删除一条灵感',
         markerRestored: '任务已更新 · 已恢复一条灵感',
         markerCardEdited: '任务已更新 · 已修改任务卡',
+        markerAttachmentsAdded: '任务已更新 · 已添加附件',
+        markerAttachmentsRemoved: '任务已更新 · 已移除附件',
         markerFailed: '任务更新失败',
         panelTitle: '灵感快线',
         panelSubtitle: '实时任务卡 · 仅当前对话',
@@ -89,6 +95,24 @@ window.__ModuleLoader__.load({
         delete: '删除',
         confirmDelete: '确认删除',
         itemEdited: '已编辑',
+        attachmentCount: '{n} 个附件',
+        attachmentImage: '图片',
+        attachmentFile: '附件',
+        addAttachment: '添加附件',
+        addAttachmentTitle: '为这条灵感添加图片或文件',
+        newAttachmentInspiration: '上传附件',
+        newAttachmentInspirationTitle: '上传图片或文件，创建一条带附件的新灵感',
+        removeAttachment: '移除附件',
+        downloadAttachment: '下载附件',
+        attachmentLoadFailed: '预览不可用，点击重试',
+        downloadFailed: '附件下载失败：{msg}',
+        uploadingAttachments: '正在上传附件…',
+        uploadFailed: '附件上传失败：{msg}',
+        uploadUnavailable: '附件上传服务不可用，请稍后重试',
+        attachmentLimitReached: '已达到每条灵感 {n} 个附件的上限',
+        confirmRemoveAttachment: '再次点击确认移除附件',
+        attachmentsAdded: '已添加 {n} 个附件',
+        partialDelivery: '有效附件较多：每次任务更新最多携带最近 {images} 张图片和 {files} 个文件，另有 {omitted} 个有效附件不会随本次消息发送，仍可在任务卡中查看。',
         history: '历史任务卡（{n}）',
         historyGoal: '目标：{goal}',
         archivedAt: '归档于 {time}',
@@ -101,16 +125,15 @@ window.__ModuleLoader__.load({
         inspire: 'Inspire',
         inspireOn: 'Inspire mode',
         taskCard: 'Task card',
-        toggleTitle: 'Turn on inspiration mode: Enter updates the task without interrupting the AI output',
-        toggleTitleRunning: 'Turn on inspiration mode: the AI is working and will receive this at its next step without interrupting current output',
+        toggleTitle: 'Turn on inspiration mode: text and attachments update the task without interrupting the AI output',
+        toggleTitleRunning: 'Turn on inspiration mode: the AI is working and will receive the idea and its attachments at its next step without interrupting current output',
         exitTitle: 'Leave inspiration mode (keep the typed text)',
         taskCardTitle: 'View this conversation’s task card and inspiration timeline',
-        hint: 'Write a new idea; Enter updates the task without interrupting the AI',
+        hint: 'Write a new idea, attach images or files if needed, then Enter updates the task without interrupting the AI',
         empty: 'Write your idea first',
         unavailable: 'The composer cannot enter inspiration mode right now',
         missingSessionInput: 'The composer service is unavailable; try again in a moment',
         submitFailed: 'Task update failed',
-        attachmentsUnsupported: 'Inspiration mode is text only: remove the attachments from the composer first',
         busyDisabled: 'Wait for the current send to finish before switching inspiration mode',
         exitFailed: 'Could not leave inspiration mode — delete the inspiration chip at the start of the input first',
         editInspiration: 'Edit inspiration',
@@ -123,6 +146,8 @@ window.__ModuleLoader__.load({
         markerDeleted: 'Task updated · inspiration deleted',
         markerRestored: 'Task updated · inspiration restored',
         markerCardEdited: 'Task updated · card edited',
+        markerAttachmentsAdded: 'Task updated · attachments added',
+        markerAttachmentsRemoved: 'Task updated · attachment removed',
         markerFailed: 'Task update failed',
         panelTitle: 'Inspiration Board',
         panelSubtitle: 'Live task card · this conversation only',
@@ -171,6 +196,24 @@ window.__ModuleLoader__.load({
         delete: 'Delete',
         confirmDelete: 'Confirm delete',
         itemEdited: 'edited',
+        attachmentCount: '{n} attachment(s)',
+        attachmentImage: 'Image',
+        attachmentFile: 'Attachment',
+        addAttachment: 'Add attachments',
+        addAttachmentTitle: 'Add images or files to this inspiration',
+        newAttachmentInspiration: 'Upload attachments',
+        newAttachmentInspirationTitle: 'Upload images or files as a new inspiration with attachments',
+        removeAttachment: 'Remove attachment',
+        downloadAttachment: 'Download attachment',
+        attachmentLoadFailed: 'Preview unavailable — click to retry',
+        downloadFailed: 'Attachment download failed: {msg}',
+        uploadingAttachments: 'Uploading attachments…',
+        uploadFailed: 'Attachment upload failed: {msg}',
+        uploadUnavailable: 'Attachment upload is unavailable; try again in a moment',
+        attachmentLimitReached: 'This inspiration has reached the limit of {n} attachments',
+        confirmRemoveAttachment: 'Click again to remove this attachment',
+        attachmentsAdded: 'Added {n} attachment(s)',
+        partialDelivery: 'Many active attachments: each task update carries at most the {images} most recent images and {files} files. {omitted} other active attachment(s) are not sent with this message but remain viewable in the task card.',
         history: 'Archived task cards ({n})',
         historyGoal: 'Goal: {goal}',
         archivedAt: 'Archived {time}',
@@ -207,7 +250,7 @@ window.__ModuleLoader__.load({
     }
 
     // ---- module-scoped services and panel store -----------------------------
-    const services = { sessions: null, conversation: null, runCommand: null }
+    const services = { sessions: null, conversation: null, runCommand: null, fileUpload: null }
     const panel = { open: false, sessionId: null, highlight: null }
     const panelListeners = new Set()
     function notifyPanel() {
@@ -305,6 +348,90 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function attachmentRef(block) {
+      return block && block.attachment && typeof block.attachment === 'object' ? block.attachment : {}
+    }
+    function attachmentName(block) {
+      const ref = attachmentRef(block)
+      if (typeof ref.name === 'string' && ref.name.trim()) return ref.name
+      return T(block && block.type === 'image' ? 'attachmentImage' : 'attachmentFile')
+    }
+    function attachmentKey(block) {
+      const ref = attachmentRef(block)
+      return [block && block.type, ref.attachmentId || '', ref.name || ''].join(':')
+    }
+    function formatAttachmentBytes(bytes) {
+      const value = Number(bytes)
+      if (!Number.isFinite(value) || value < 0) return ''
+      if (value < 1024) return value + ' B'
+      if (value < 1024 * 1024) return (value / 1024).toFixed(value < 10 * 1024 ? 1 : 0) + ' KB'
+      return (value / (1024 * 1024)).toFixed(value < 10 * 1024 * 1024 ? 1 : 0) + ' MB'
+    }
+    function attachmentUrl(sessionId, block, download) {
+      const ref = attachmentRef(block)
+      const query = [
+        'sessionId=' + encodeURIComponent(String(sessionId || '')),
+        'attachmentId=' + encodeURIComponent(String(ref.attachmentId || '')),
+        'type=' + encodeURIComponent(String(block && block.type || '')),
+        'name=' + encodeURIComponent(String(ref.name || '')),
+      ]
+      if (download) query.push('download=1')
+      return '/inspiration-board/attachment?' + query.join('&')
+    }
+    function deliveryOmission(board) {
+      const task = activeTask(board)
+      if (!task) return 0
+      const seen = new Set()
+      let images = 0
+      let files = 0
+      for (const item of task.inspirations || []) {
+        if (item.status !== 'active') continue
+        for (const block of (Array.isArray(item.attachments) ? item.attachments : [])) {
+          const ref = attachmentRef(block)
+          const key = (block && block.type) + ':' + (ref.attachmentId || '')
+          if (!ref.attachmentId || seen.has(key)) continue
+          seen.add(key)
+          if (block.type === 'image') images += 1
+          else files += 1
+        }
+      }
+      return Math.max(0, images - MAX_DELIVERY_IMAGES) + Math.max(0, files - MAX_DELIVERY_FILES)
+    }
+    function readFileAsBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => {
+          const result = typeof reader.result === 'string' ? reader.result : ''
+          const comma = result.indexOf(',')
+          if (comma < 0) reject(new Error(T('uploadUnavailable')))
+          else resolve(result.slice(comma + 1))
+        }
+        reader.onerror = () => reject(reader.error || new Error(T('uploadUnavailable')))
+        reader.readAsDataURL(file)
+      })
+    }
+    async function prepareUploadAttachments(sessionId, files) {
+      const prepared = []
+      for (const file of files) {
+        const name = String((file && file.name) || '').trim()
+        const mediaType = String((file && file.type) || '').toLowerCase()
+        if (IMAGE_MEDIA_TYPES.includes(mediaType)) {
+          const data = await readFileAsBase64(file)
+          prepared.push({ type: 'image', mediaType, data, ...(name ? { name } : {}) })
+          continue
+        }
+        const uploader = services.fileUpload
+        if (!uploader || typeof uploader.upload !== 'function') throw new Error(T('uploadUnavailable'))
+        const result = await uploader.upload(sessionId, file, name || undefined)
+        if (!result || result.ok !== true || !result.value || !result.value.receiptId) {
+          const failure = result && result.error
+          throw new Error((failure && (failure.message || failure.code)) || T('uploadUnavailable'))
+        }
+        prepared.push({ type: 'file', receiptId: result.value.receiptId })
+      }
+      return prepared
+    }
+
     // ---- icons ---------------------------------------------------------------
     function SparkIcon({ size = 14 }) {
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true', style: { display: 'block', flex: 'none' } },
@@ -316,6 +443,16 @@ window.__ModuleLoader__.load({
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true', style: { display: 'block', flex: 'none' } },
         h('rect', { x: 4, y: 4.5, width: 16, height: 15, rx: 3, stroke: 'currentColor', strokeWidth: 1.7 }),
         h('path', { d: 'M8 9.2h8M8 12.6h8M8 16h5', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round' }),
+      )
+    }
+    function PaperclipIcon({ size = 13 }) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true', style: { display: 'block', flex: 'none' } },
+        h('path', { d: 'M20.7 11.2l-8.7 8.7a5.6 5.6 0 01-7.9-7.9l9.2-9.2a3.7 3.7 0 015.3 5.3l-9.2 9.2a1.9 1.9 0 01-2.7-2.7l8.3-8.3', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      )
+    }
+    function DownloadIcon({ size = 12 }) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true', style: { display: 'block', flex: 'none' } },
+        h('path', { d: 'M12 4v11m0 0l-4.2-4.2M12 15l4.2-4.2M5 20h14', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }),
       )
     }
     function PencilIcon({ size = 12 }) {
@@ -436,12 +573,16 @@ window.__ModuleLoader__.load({
         return { tone: 'new', label: T('markerNewTask'), detail: payload.title || payload.goal || '' }
       }
       if (op === 'inspire.add') {
-        return { tone: 'normal', label: T('markerUpdated'), detail: collapse(payload.text || '') }
+        const count = Number(payload.attachmentCount)
+        const extra = Number.isFinite(count) && count > 0 ? T('attachmentCount', { n: Math.floor(count) }) : ''
+        return { tone: 'normal', label: T('markerUpdated'), detail: [collapse(payload.text || ''), extra].filter(Boolean).join(' · ') }
       }
       if (op === 'inspire.edit') return { tone: 'normal', label: T('markerEdited'), detail: collapse(payload.text || '') }
       if (op === 'inspire.withdraw') return { tone: 'normal', label: T('markerWithdrawn'), detail: '' }
       if (op === 'inspire.delete') return { tone: 'normal', label: T('markerDeleted'), detail: '' }
       if (op === 'inspire.restore') return { tone: 'normal', label: T('markerRestored'), detail: '' }
+      if (op === 'inspire.attach') return { tone: 'normal', label: T('markerAttachmentsAdded'), detail: '' }
+      if (op === 'inspire.detach') return { tone: 'normal', label: T('markerAttachmentsRemoved'), detail: '' }
       if (op === 'card.update') return { tone: 'normal', label: T('markerCardEdited'), detail: '' }
       return { tone: 'normal', label: T('markerUpdated'), detail: '' }
     }
@@ -477,7 +618,6 @@ window.__ModuleLoader__.load({
       const input = useInput ? useInput(s => s) : undefined
       const running = useSession ? useSession(s => s.running) : false
       const claimed = !!(input && input.phase === 'claimed' && input.claim && input.claim.name === COMMAND)
-      const attachments = (input && input.attachmentIds ? input.attachmentIds.length : 0)
       const toggleDisabled = !input || !inputActions || (!claimed && input.phase !== 'plain')
 
       const notify = (level, text) => {
@@ -526,11 +666,18 @@ window.__ModuleLoader__.load({
         name: COMMAND,
         token: '/' + COMMAND + ' ',
         hint: T('hint'),
-        submit: async (args) => {
+        attachments: true,
+        submit: async (args, _actx, submitted) => {
           const text = String(args || '').trim()
-          if (!text) return { kind: 'error', text: T('empty') }
+          const files = Array.isArray(submitted) ? submitted : []
+          if (!text && files.length === 0) return { kind: 'error', text: T('empty') }
           if (!services.runCommand) return { kind: 'error', text: T('unavailable') }
-          const outcome = await services.runCommand(sessionId, { op: 'inspire.add', by: 'user', text })
+          const payload = { op: 'inspire.add', by: 'user', text }
+          if (files.length > 0) {
+            payload.deferAttachments = true
+            payload.attachmentCount = files.length
+          }
+          const outcome = await services.runCommand(sessionId, payload, files)
           if (!outcome || !outcome.ok) {
             return { kind: 'error', text: T('submitFailed') + '：' + ((outcome && outcome.error) || T('unavailable')) }
           }
@@ -547,10 +694,6 @@ window.__ModuleLoader__.load({
         if (toggleDisabled) return
         if (input.phase !== 'plain') {
           notify('info', T('busyDisabled'))
-          return
-        }
-        if (attachments > 0) {
-          notify('info', T('attachmentsUnsupported'))
           return
         }
         const scope = services.sessions && typeof services.sessions.scope === 'function'
@@ -585,9 +728,7 @@ window.__ModuleLoader__.load({
           ? T('unavailable')
           : (input.phase !== 'plain'
             ? T('busyDisabled')
-            : (attachments > 0
-              ? T('attachmentsUnsupported')
-              : (running ? T('toggleTitleRunning') : T('toggleTitle')))))
+            : (running ? T('toggleTitleRunning') : T('toggleTitle'))))
 
       return h('div', { className: 'dsh-insp-controls', 'data-inspiration-controls': '' },
         h('button', {
@@ -732,19 +873,134 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function InspirationItem({ item, disabled, highlighted, onEdit, onWithdraw, onRestore, onDelete, onDirtyChange }) {
+    function AttachmentCard({ sessionId, block, onError }) {
+      const isImage = block && block.type === 'image'
+      const name = attachmentName(block)
+      const meta = formatAttachmentBytes(attachmentRef(block).bytes)
+      const [status, setStatus] = useState(isImage ? 'loading' : 'idle')
+      const [previewUrl, setPreviewUrl] = useState(null)
+      const [reload, setReload] = useState(0)
+      const [downloading, setDownloading] = useState(false)
+
+      useEffect(() => {
+        if (!isImage) return undefined
+        let cancelled = false
+        let objectUrl = null
+        const controller = typeof AbortController === 'function' ? new AbortController() : null
+        setStatus('loading')
+        fetch(attachmentUrl(sessionId, block, false), {
+          method: 'GET',
+          headers: { accept: 'image/*' },
+          credentials: 'same-origin',
+          ...(controller ? { signal: controller.signal } : {}),
+        }).then(async (res) => {
+          if (!res.ok) throw new Error('HTTP ' + res.status)
+          return res.blob()
+        }).then((blob) => {
+          if (cancelled) return
+          objectUrl = URL.createObjectURL(blob)
+          setPreviewUrl(objectUrl)
+          setStatus('ready')
+        }).catch((error) => {
+          if (cancelled || (error && error.name === 'AbortError')) return
+          setStatus('error')
+        })
+        return () => {
+          cancelled = true
+          if (controller) controller.abort()
+          if (objectUrl) URL.revokeObjectURL(objectUrl)
+        }
+      }, [sessionId, isImage, reload, attachmentRef(block).attachmentId, attachmentRef(block).name])
+
+      const download = async () => {
+        if (downloading) return
+        setDownloading(true)
+        try {
+          const res = await fetch(attachmentUrl(sessionId, block, true), {
+            method: 'GET',
+            credentials: 'same-origin',
+          })
+          if (!res.ok) throw new Error('HTTP ' + res.status)
+          const blob = await res.blob()
+          const href = URL.createObjectURL(blob)
+          try {
+            const link = document.createElement('a')
+            link.href = href
+            link.download = name
+            link.style.display = 'none'
+            document.body.appendChild(link)
+            link.click()
+            link.remove()
+          } finally {
+            setTimeout(() => URL.revokeObjectURL(href), 1000)
+          }
+        } catch (error) {
+          if (typeof onError === 'function') onError(T('downloadFailed', { msg: errText(error) }))
+        } finally {
+          setDownloading(false)
+        }
+      }
+
+      if (isImage) {
+        const failed = status === 'error'
+        return h('div', { className: 'dsh-insp-attachment is-image' },
+          h('button', {
+            type: 'button',
+            className: 'dsh-insp-att-thumb' + (failed ? ' is-error' : ''),
+            title: failed ? T('attachmentLoadFailed') : T('downloadAttachment') + '：' + name,
+            'aria-label': failed ? T('attachmentLoadFailed') : T('downloadAttachment') + '：' + name,
+            'aria-busy': status === 'loading',
+            onClick: failed ? () => setReload(value => value + 1) : () => { void download() },
+          },
+            status === 'ready' && previewUrl
+              ? h('img', { src: previewUrl, alt: name })
+              : h('span', { className: 'dsh-insp-att-placeholder', 'aria-hidden': 'true' },
+                failed ? h(PaperclipIcon, { size: 18 }) : h('span', { className: 'dsh-insp-att-spinner' })),
+            !failed ? h('span', { className: 'dsh-insp-att-download', 'aria-hidden': 'true' }, h(DownloadIcon, { size: 11 })) : null,
+          ),
+          h('span', { className: 'dsh-insp-att-caption', title: name }, failed ? T('attachmentLoadFailed') : name),
+        )
+      }
+
+      return h('button', {
+        type: 'button',
+        className: 'dsh-insp-att-file',
+        title: T('downloadAttachment') + '：' + name + (meta ? '（' + meta + '）' : ''),
+        'aria-label': T('downloadAttachment') + '：' + name,
+        disabled: downloading,
+        onClick: () => { void download() },
+      },
+        h(PaperclipIcon, { size: 15 }),
+        h('span', { className: 'dsh-insp-att-info' },
+          h('span', { className: 'dsh-insp-att-name' }, name),
+          h('span', { className: 'dsh-insp-att-meta' }, meta),
+        ),
+        h('span', { className: 'dsh-insp-att-download', 'aria-hidden': 'true' }, h(DownloadIcon, { size: 12 })),
+      )
+    }
+
+    function InspirationItem({
+      item, sessionId, disabled, highlighted, onEdit, onWithdraw, onRestore, onDelete,
+      onAttachFiles, onRemoveAttachment, onAttachmentError, onDirtyChange,
+    }) {
       const [editing, setEditing] = useState(false)
       const [draft, setDraft] = useState(item.text || '')
       const [pending, setPending] = useState(false)
       const [confirm, setConfirm] = useState(false)
+      const [detachConfirmKey, setDetachConfirmKey] = useState(null)
       const editButtonRef = useRef(null)
+      const attachInputRef = useRef(null)
       const wasEditing = useRef(false)
+      const attachments = Array.isArray(item.attachments) ? item.attachments : []
       useEffect(() => {
         if (!editing) setDraft(item.text || '')
       }, [item.text, editing])
       useEffect(() => {
         if (item.status !== 'active' && editing) setEditing(false)
       }, [item.status, editing])
+      useEffect(() => {
+        if (item.status !== 'active' && detachConfirmKey !== null) setDetachConfirmKey(null)
+      }, [item.status, detachConfirmKey])
       const active = item.status === 'active'
       const dirty = editing && String(draft || '').trim() !== String(item.text || '').trim()
       useEffect(() => {
@@ -776,7 +1032,7 @@ window.__ModuleLoader__.load({
       const saveEdit = async () => {
         if (pending || disabled) return
         const next = String(draft || '').trim()
-        if (!next || next === item.text) {
+        if ((!next && attachments.length === 0) || next === item.text) {
           setEditing(false)
           return
         }
@@ -790,6 +1046,18 @@ window.__ModuleLoader__.load({
         setPending(true)
         await fn()
         setPending(false)
+      }
+      const canAddAttachments = attachments.length < MAX_ATTACHMENTS_PER_INSPIRATION
+      const beginAttach = () => {
+        if (disabled || pending || !active || !canAddAttachments) return
+        const input = attachInputRef.current
+        if (input && typeof input.click === 'function') input.click()
+      }
+      const pickedAttachments = (event) => {
+        const files = event && event.target && event.target.files ? Array.from(event.target.files) : []
+        if (event && event.target) event.target.value = ''
+        if (files.length === 0 || typeof onAttachFiles !== 'function') return
+        void run(() => onAttachFiles(files))
       }
       const onKeyDown = (event) => {
         if (event.key === 'Escape') {
@@ -833,13 +1101,60 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'dsh-insp-btn is-primary', onClick: () => { void saveEdit() }, disabled: pending || disabled }, pending ? T('saving') : T('save')),
             ),
           )
-          : h('div', { className: 'dsh-insp-item-text' }, item.text),
+          : (item.text ? h('div', { className: 'dsh-insp-item-text' }, item.text) : null),
+        attachments.length > 0 ? h('div', { className: 'dsh-insp-item-attachments' },
+          attachments.map((block) => {
+            const key = attachmentKey(block)
+            const confirming = detachConfirmKey === key
+            return h('div', { key, className: 'dsh-insp-attachment-wrap' },
+              h(AttachmentCard, { sessionId, block, onError: onAttachmentError }),
+              active && !editing ? h('button', {
+                type: 'button',
+                className: 'dsh-insp-att-remove' + (confirming ? ' is-confirming' : ''),
+                disabled: disabled || pending,
+                title: confirming ? T('confirmRemoveAttachment') : T('removeAttachment'),
+                'aria-label': (confirming ? T('confirmRemoveAttachment') : T('removeAttachment')) + '：' + attachmentName(block),
+                onClick: () => {
+                  if (confirming) {
+                    setDetachConfirmKey(null)
+                    void run(() => onRemoveAttachment(block))
+                  } else {
+                    setDetachConfirmKey(key)
+                    setConfirm(false)
+                  }
+                },
+              }, confirming
+                ? h('span', { className: 'dsh-insp-confirm-glyph', 'aria-hidden': 'true' }, '✓')
+                : h(CloseIcon, { size: 12 })) : null,
+            )
+          }),
+        ) : null,
         !editing ? h('div', { className: 'dsh-insp-item-actions' },
-          active ? h('button', {
-            ref: editButtonRef, type: 'button', className: 'dsh-insp-link-btn',
-            disabled: disabled || pending, onClick: beginEdit,
-            'aria-label': T('edit') + ' ' + T('editInspiration'),
-          }, T('edit')) : null,
+          active ? h(React.Fragment, null,
+            h('button', {
+              ref: editButtonRef, type: 'button', className: 'dsh-insp-link-btn',
+              disabled: disabled || pending, onClick: beginEdit,
+              'aria-label': T('edit') + ' ' + T('editInspiration'),
+            }, T('edit')),
+            h('button', {
+              type: 'button', className: 'dsh-insp-link-btn',
+              disabled: disabled || pending || !canAddAttachments,
+              title: canAddAttachments
+                ? T('addAttachmentTitle')
+                : T('attachmentLimitReached', { n: MAX_ATTACHMENTS_PER_INSPIRATION }),
+              onClick: beginAttach,
+            }, h(PaperclipIcon, { size: 11 }), h('span', null, T('addAttachment'))),
+            h('input', {
+              ref: attachInputRef,
+              type: 'file',
+              multiple: true,
+              hidden: true,
+              className: 'dsh-insp-file-input',
+              tabIndex: -1,
+              'aria-hidden': 'true',
+              onChange: pickedAttachments,
+            }),
+          ) : null,
           active
             ? h('button', { type: 'button', className: 'dsh-insp-link-btn', disabled: disabled || pending, onClick: () => { void run(onWithdraw) } }, T('withdraw'))
             : h('button', { type: 'button', className: 'dsh-insp-link-btn', disabled: disabled || pending, onClick: () => { void run(onRestore) } }, T('restore')),
@@ -871,6 +1186,7 @@ window.__ModuleLoader__.load({
       const dialogRef = useRef(null)
       const closeRef = useRef(null)
       const previousFocus = useRef(null)
+      const fileInputRef = useRef(null)
       const onDirtyChange = useCallback((key, dirty) => {
         if (dirty) dirtyKeysRef.current.add(key)
         else dirtyKeysRef.current.delete(key)
@@ -956,21 +1272,7 @@ window.__ModuleLoader__.load({
         }
       }, [open, sessionId, refresh, closeRequest])
 
-      const act = useCallback(async (payload) => {
-        const targetSession = sessionId
-        if (!targetSession || !services.runCommand || busyRef.current) return false
-        busyRef.current = true
-        setBusy(true)
-        setNotice(null)
-        let outcome
-        try {
-          outcome = await services.runCommand(targetSession, payload)
-        } catch (error) {
-          outcome = { ok: false, error: errText(error) }
-        } finally {
-          busyRef.current = false
-          setBusy(false)
-        }
+      const refreshAfterAction = useCallback(async (targetSession, outcome, successNotice = null) => {
         // The panel may have closed or moved to another conversation while
         // the command was in flight; never let its response touch that view.
         if (!panel.open || panel.sessionId !== targetSession) return false
@@ -978,9 +1280,73 @@ window.__ModuleLoader__.load({
           setNotice({ kind: 'error', text: T('errorAction', { msg: (outcome && outcome.error) || T('unavailable') }) })
           return false
         }
+        setNotice(successNotice ? { kind: 'info', text: successNotice } : null)
         await refresh(false)
         return true
-      }, [sessionId, refresh])
+      }, [refresh])
+
+      const act = useCallback(async (payload, submittedAttachments) => {
+        const targetSession = sessionId
+        if (!targetSession || !services.runCommand || busyRef.current) return false
+        busyRef.current = true
+        setBusy(true)
+        setNotice(null)
+        let outcome
+        try {
+          outcome = await services.runCommand(
+            targetSession,
+            payload,
+            Array.isArray(submittedAttachments) ? submittedAttachments : [],
+          )
+        } catch (error) {
+          outcome = { ok: false, error: errText(error) }
+        } finally {
+          busyRef.current = false
+          setBusy(false)
+        }
+        return refreshAfterAction(targetSession, outcome)
+      }, [sessionId, refreshAfterAction])
+
+      const attachFiles = useCallback(async (files, mode, inspirationId) => {
+        const targetSession = sessionId
+        const list = Array.from(files || [])
+        if (!targetSession || !services.runCommand || busyRef.current || list.length === 0) return false
+        busyRef.current = true
+        setBusy(true)
+        setNotice({ kind: 'info', text: T('uploadingAttachments') })
+        let outcome
+        let addedCount = 0
+        try {
+          const submitted = await prepareUploadAttachments(targetSession, list)
+          if (submitted.length === 0) throw new Error(T('uploadUnavailable'))
+          addedCount = submitted.length
+          const payload = mode === 'new'
+            ? { op: 'inspire.add', by: 'user', text: '', deferAttachments: true, attachmentCount: submitted.length }
+            : { op: 'inspire.attach', by: 'user', id: inspirationId, deferAttachments: true, attachmentCount: submitted.length }
+          outcome = await services.runCommand(targetSession, payload, submitted)
+        } catch (error) {
+          outcome = { ok: false, error: errText(error) }
+        } finally {
+          busyRef.current = false
+          setBusy(false)
+        }
+        return refreshAfterAction(
+          targetSession,
+          outcome,
+          outcome && outcome.ok && addedCount > 0 ? T('attachmentsAdded', { n: addedCount }) : null,
+        )
+      }, [sessionId, refreshAfterAction])
+
+      const openNewFilePicker = () => {
+        if (busyRef.current) return
+        const input = fileInputRef.current
+        if (input && typeof input.click === 'function') input.click()
+      }
+      const onNewFilesPicked = (event) => {
+        const files = event && event.target && event.target.files ? Array.from(event.target.files) : []
+        if (event && event.target) event.target.value = ''
+        if (files.length > 0) void attachFiles(files, 'new', null)
+      }
 
       const board = data && data.board
       const task = activeTask(board)
@@ -1062,6 +1428,13 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dsh-insp-empty-icon' }, h(SparkIcon, { size: 28 })),
             h('div', { className: 'dsh-insp-empty-title' }, T('emptyTitle')),
             h('div', { className: 'dsh-insp-empty-hint' }, T('emptyHint')),
+            h('button', {
+              type: 'button',
+              className: 'dsh-insp-btn is-primary',
+              disabled: busy,
+              title: T('newAttachmentInspirationTitle'),
+              onClick: openNewFilePicker,
+            }, h(PaperclipIcon, { size: 13 }), h('span', null, T('newAttachmentInspiration'))),
           )
         }
         const listProps = (field, label, placeholder) => ({
@@ -1089,10 +1462,26 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dsh-insp-badge' }, T('activeBadge')),
           ),
           h('div', { className: 'dsh-insp-task-meta' }, T('taskMeta', { id: task.id, time: fmtTime(task.updatedAt) })),
+          deliveryOmission(board) > 0 ? h('div', { className: 'dsh-insp-inline-note', role: 'status' },
+            T('partialDelivery', {
+              images: MAX_DELIVERY_IMAGES,
+              files: MAX_DELIVERY_FILES,
+              omitted: deliveryOmission(board),
+            }),
+          ) : null,
           h('section', { className: 'dsh-insp-timeline', 'data-inspiration-timeline': '' },
-            h('div', { className: 'dsh-insp-section-head' },
-              h('h3', { className: 'dsh-insp-section-title' }, T('timeline')),
-              h('span', { className: 'dsh-insp-count' }, String((task.inspirations || []).length)),
+            h('div', { className: 'dsh-insp-section-head is-with-action' },
+              h('div', { className: 'dsh-insp-section-leading' },
+                h('h3', { className: 'dsh-insp-section-title' }, T('timeline')),
+                h('span', { className: 'dsh-insp-count' }, String((task.inspirations || []).length)),
+              ),
+              h('button', {
+                type: 'button',
+                className: 'dsh-insp-link-btn dsh-insp-upload-btn',
+                disabled: busy,
+                title: T('newAttachmentInspirationTitle'),
+                onClick: openNewFilePicker,
+              }, h(PaperclipIcon, { size: 12 }), h('span', null, T('newAttachmentInspiration'))),
             ),
             (task.inspirations || []).length === 0
               ? h('div', { className: 'dsh-insp-timeline-empty' }, T('timelineEmpty'))
@@ -1100,6 +1489,7 @@ window.__ModuleLoader__.load({
                 (task.inspirations || []).slice().reverse().map(item => h(InspirationItem, {
                   key: item.id,
                   item,
+                  sessionId,
                   disabled: busy,
                   highlighted: flashId === item.id,
                   onDirtyChange,
@@ -1107,6 +1497,16 @@ window.__ModuleLoader__.load({
                   onWithdraw: () => act({ op: 'inspire.withdraw', by: 'user', id: item.id }),
                   onRestore: () => act({ op: 'inspire.restore', by: 'user', id: item.id }),
                   onDelete: () => act({ op: 'inspire.delete', by: 'user', id: item.id }),
+                  onAttachFiles: (files) => attachFiles(files, 'item', item.id),
+                  onRemoveAttachment: (block) => act({
+                    op: 'inspire.detach',
+                    by: 'user',
+                    id: item.id,
+                    type: block.type,
+                    attachmentId: attachmentRef(block).attachmentId,
+                    name: attachmentRef(block).name || '',
+                  }),
+                  onAttachmentError: (text) => setNotice({ kind: 'error', text }),
                 })),
               ),
           ),
@@ -1181,6 +1581,16 @@ window.__ModuleLoader__.load({
             h('span', null, notice.text),
             h('button', { type: 'button', className: 'dsh-insp-alert-close', 'aria-label': T('dismiss'), onClick: () => setNotice(null) }, '×'),
           ) : null,
+          h('input', {
+            ref: fileInputRef,
+            type: 'file',
+            multiple: true,
+            hidden: true,
+            className: 'dsh-insp-file-input',
+            tabIndex: -1,
+            'aria-hidden': 'true',
+            onChange: onNewFilesPicked,
+          }),
           h('div', { className: 'dsh-insp-body' }, body),
           h('footer', { className: 'dsh-insp-footer' }, T('footerHint')),
         ),
@@ -1193,7 +1603,7 @@ window.__ModuleLoader__.load({
 .dsh-insp-chip:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-label-primary) 12%,transparent)}
 .dsh-insp-chip.is-active{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 15%,var(--dsw-alias-bg-layer-1));border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary) 12%,transparent)}
 .dsh-insp-chip:disabled{opacity:.55;cursor:default}
-.dsh-insp-chip:focus-visible,.dsh-insp-card-btn:focus-visible,.dsh-insp-marker:focus-visible,.dsh-insp-btn:focus-visible,.dsh-insp-link-btn:focus-visible,.dsh-insp-close:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.dsh-insp-chip:focus-visible,.dsh-insp-card-btn:focus-visible,.dsh-insp-marker:focus-visible,.dsh-insp-btn:focus-visible,.dsh-insp-link-btn:focus-visible,.dsh-insp-close:focus-visible,.dsh-insp-att-thumb:focus-visible,.dsh-insp-att-file:focus-visible,.dsh-insp-att-remove:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .dsh-insp-live-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-brand-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-brand-primary) 18%,transparent);flex:none}
 .dsh-insp-card-btn{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 8px;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;font-weight:500;line-height:18px;white-space:nowrap;cursor:pointer;flex:none}
 .dsh-insp-card-btn:hover{background:color-mix(in srgb,var(--dsw-alias-label-primary) 7%,transparent);color:var(--dsw-alias-label-primary)}
@@ -1238,6 +1648,7 @@ window.__ModuleLoader__.load({
 .dsh-insp-empty-title{font-size:15px;line-height:22px;font-weight:650}
 .dsh-insp-empty-hint{max-width:360px;font-size:13px;line-height:21px;color:var(--dsw-alias-label-secondary)}
 .dsh-insp-inline-error{padding:7px 10px;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent);color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
+.dsh-insp-inline-note{padding:8px 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-warn-primary) 32%,var(--dsw-alias-border-l1));background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 10%,transparent);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px}
 .dsh-insp-task-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:2px 2px 0}
 .dsh-insp-task-name{display:flex;align-items:center;gap:8px;font-size:15px;line-height:22px;font-weight:650;min-width:0;overflow-wrap:anywhere}
 .dsh-insp-task-bullet{width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-brand-primary);flex:none;box-shadow:0 0 0 4px color-mix(in srgb,var(--dsw-alias-brand-primary) 12%,transparent)}
@@ -1258,12 +1669,16 @@ window.__ModuleLoader__.load({
 .dsh-insp-link-btn:disabled{opacity:.45;cursor:default}
 .dsh-insp-link-btn.is-danger{color:var(--dsw-alias-state-error-primary)}
 .dsh-insp-link-btn.is-danger:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 9%,transparent);color:var(--dsw-alias-state-error-primary)}
+.dsh-insp-section-leading{display:flex;align-items:center;gap:8px;min-width:0}
+.dsh-insp-section-head.is-with-action .dsh-insp-upload-btn{margin-left:auto;margin-right:0}
+.dsh-insp-empty .dsh-insp-btn{gap:6px;margin-top:4px}
+.dsh-insp-file-input{display:none}
 .dsh-insp-textarea{width:100%;box-sizing:border-box;min-height:46px;resize:vertical;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:13.5px;font-weight:400;line-height:21px;outline:none;display:block}
 .dsh-insp-textarea::placeholder{color:var(--dsw-alias-label-secondary);opacity:.66}
 .dsh-insp-textarea:focus{border-color:var(--dsw-alias-brand-primary);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary) 18%,transparent)}
 .dsh-insp-textarea:disabled{opacity:.65}
 .dsh-insp-edit-actions{display:flex;justify-content:flex-end;gap:6px}
-.dsh-insp-btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 11px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12.5px;font-weight:500;line-height:18px;cursor:pointer;white-space:nowrap;flex:none}
+.dsh-insp-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;padding:0 11px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12.5px;font-weight:500;line-height:18px;cursor:pointer;white-space:nowrap;flex:none}
 .dsh-insp-btn:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-label-primary) 7%,transparent)}
 .dsh-insp-btn:disabled{opacity:.5;cursor:default}
 .dsh-insp-btn.is-primary{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base)}
@@ -1286,6 +1701,31 @@ window.__ModuleLoader__.load({
 .dsh-insp-item.is-withdrawn .dsh-insp-item-dot{background:var(--dsw-alias-state-idle-primary,var(--dsw-alias-label-secondary))}
 .dsh-insp-item-time{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
 .dsh-insp-item-text{font-size:13.5px;line-height:21px;color:var(--dsw-alias-label-primary);white-space:pre-wrap;overflow-wrap:anywhere}
+.dsh-insp-item-attachments{display:flex;flex-wrap:wrap;gap:10px 16px;min-width:0;margin-top:1px}
+.dsh-insp-attachment-wrap{position:relative;display:inline-flex;min-width:0;max-width:100%}
+.dsh-insp-attachment{display:flex;flex-direction:column;gap:4px;min-width:0}
+.dsh-insp-attachment.is-image{width:114px}
+.dsh-insp-att-thumb{position:relative;display:flex;align-items:center;justify-content:center;width:114px;height:78px;padding:0;box-sizing:border-box;overflow:hidden;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 5%,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-secondary);cursor:pointer}
+.dsh-insp-att-thumb:hover:not(:disabled){border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 42%,var(--dsw-alias-border-l1))}
+.dsh-insp-att-thumb img{display:block;width:100%;height:100%;object-fit:contain}
+.dsh-insp-att-thumb.is-error{border-style:dashed;color:var(--dsw-alias-state-warn-primary,var(--dsw-alias-label-secondary))}
+.dsh-insp-att-placeholder{display:flex;align-items:center;justify-content:center;width:100%;height:100%}
+.dsh-insp-att-spinner{width:17px;height:17px;box-sizing:border-box;border-radius:50%;border:2px solid color-mix(in srgb,var(--dsw-alias-label-primary) 14%,transparent);border-top-color:var(--dsw-alias-brand-primary);animation:dsh-insp-spin .8s linear infinite}
+.dsh-insp-att-caption{display:block;max-width:114px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:15px}
+.dsh-insp-att-file{display:inline-flex;align-items:center;gap:8px;box-sizing:border-box;max-width:min(100%,280px);min-width:146px;height:44px;padding:0 11px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,var(--dsw-alias-bg-base));color:var(--dsw-alias-brand-primary);font-family:inherit;text-align:left;cursor:pointer}
+.dsh-insp-att-file:hover:not(:disabled){border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 42%,var(--dsw-alias-border-l1));background:color-mix(in srgb,var(--dsw-alias-brand-primary) 6%,var(--dsw-alias-bg-base))}
+.dsh-insp-att-file:disabled{opacity:.55;cursor:default}
+.dsh-insp-att-info{display:flex;flex-direction:column;gap:1px;min-width:0}
+.dsh-insp-att-name{max-width:218px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary);font-size:12.5px;line-height:17px;font-weight:550}
+.dsh-insp-att-meta{color:var(--dsw-alias-label-secondary);font-size:10.5px;line-height:14px}
+.dsh-insp-att-download{display:grid;place-items:center;flex:none;width:22px;height:22px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;background:color-mix(in srgb,var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-base)) 88%,transparent);color:var(--dsw-alias-label-primary)}
+.dsh-insp-att-thumb .dsh-insp-att-download{position:absolute;right:6px;bottom:6px}
+.dsh-insp-att-file .dsh-insp-att-download{width:24px;height:24px;margin-left:auto;border-color:transparent;background:transparent;color:var(--dsw-alias-label-secondary)}
+.dsh-insp-att-remove{position:absolute;top:-7px;right:-7px;z-index:1;display:grid;place-items:center;width:24px;height:24px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:50%;background:var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-layer-1));color:var(--dsw-alias-label-secondary);box-shadow:0 1px 4px color-mix(in srgb,var(--dsw-alias-label-primary) 18%,transparent);cursor:pointer;font-family:inherit}
+.dsh-insp-att-remove:hover:not(:disabled){color:var(--dsw-alias-state-error-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 45%,var(--dsw-alias-border-l2))}
+.dsh-insp-att-remove:disabled{opacity:.45;cursor:default}
+.dsh-insp-att-remove.is-confirming{background:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-bg-base)}
+.dsh-insp-confirm-glyph{font-size:13px;line-height:13px;font-weight:700}
 .dsh-insp-item-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-top:1px}
 .dsh-insp-item-actions .dsh-insp-link-btn{margin:0}
 .dsh-insp-history{margin-top:2px;border-top:1px solid var(--dsw-alias-border-l1);padding-top:11px}
@@ -1314,12 +1754,13 @@ window.__ModuleLoader__.load({
 @media (prefers-reduced-motion: reduce){
   .dsh-insp-panel{animation:none}
   .dsh-insp-spinner{animation:none}
+  .dsh-insp-att-spinner{animation:none}
   .dsh-insp-marker{transition:none}
 }
 `
 
     return {
-      inject: ['slots', 'sessions', 'conversation', 'locale', 'uiConversation', 'remote', 'remote.commands'],
+      inject: ['slots', 'sessions', 'conversation', 'locale', 'uiConversation', 'remote', 'remote.commands', 'fileUpload'],
       apply(ctx) {
         const locale = ctx.get('locale')
         localeApi = locale || null
@@ -1336,10 +1777,15 @@ window.__ModuleLoader__.load({
         }
         services.sessions = ctx.sessions
         services.conversation = (typeof ctx.get === 'function' ? ctx.get('conversation') : undefined) || ctx.conversation || null
+        services.fileUpload = (typeof ctx.get === 'function' ? ctx.get('fileUpload') : undefined) || ctx.fileUpload || null
 
-        async function runCommand(sessionId, payload) {
+        async function runCommand(sessionId, payload, attachments = []) {
           try {
-            const result = await ctx.remote.commands.execute(sessionId, '/' + COMMAND + ' ' + JSON.stringify(payload), [])
+            const result = await ctx.remote.commands.execute(
+              sessionId,
+              '/' + COMMAND + ' ' + JSON.stringify(payload),
+              Array.isArray(attachments) ? attachments : [],
+            )
             if (!result || result.ok !== true) {
               const error = result && result.error
               return { ok: false, error: (error && (error.message || error.code)) || '命令调用失败' }

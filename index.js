@@ -11,16 +11,21 @@ import { randomUUID } from 'node:crypto'
 
 export const name = 'inspiration-board'
 export const inject = [
-  'agents', 'commands', 'sessions', 'sessionData', 'tools', 'systemPrompt', 'webServer',
+  'agents', 'attachments', 'commands', 'sessions', 'sessionData', 'tools', 'systemPrompt', 'webServer',
 ]
 
 const BOARD_KEY = 'inspirationBoard'
-const BOARD_VERSION = 1
+const BOARD_VERSION = 2
 const COMMAND = 'inspire'
 const SENTINEL = '〔灵感快线〕'
 const UPDATE_KIND = 'inspiration-board-update'
 const REMINDER_KIND = 'inspiration-board-reminder'
 const LIST_FIELDS = ['constraints', 'acceptance', 'forbidden', 'priorities']
+const IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+const MAX_ATTACHMENTS_PER_INSPIRATION = 20
+const MAX_DELIVERY_IMAGES = 16
+const MAX_DELIVERY_FILES = 48
+const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$/u
 const OP_LABELS = {
   constraints: '约束',
   acceptance: '验收标准',
@@ -73,6 +78,121 @@ function cleanList(value) {
 
 function sameList(a, b) {
   return a.length === b.length && a.every((item, index) => item === b[index])
+}
+
+function cleanAttachmentName(value) {
+  if (typeof value !== 'string') return ''
+  const name = value.replace(/[\u0000-\u001f\u007f]/gu, '').trim()
+  return name.length > 240 ? name.slice(0, 240) : name
+}
+
+/**
+ * Keep only the durable, JSON-safe fields of an admitted DSH attachment block.
+ * Binary data, local paths and provider URLs never enter the board log.
+ * @param {unknown} raw
+ */
+function cleanAttachmentBlock(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const type = raw.type
+  const ref = raw.attachment
+  if ((type !== 'file' && type !== 'image') || ref === null || typeof ref !== 'object' || Array.isArray(ref)) return null
+  const attachmentId = typeof ref.attachmentId === 'string' ? ref.attachmentId.trim() : ''
+  const bytes = Number(ref.bytes)
+  if (!ATTACHMENT_ID_PATTERN.test(attachmentId) || !Number.isSafeInteger(bytes) || bytes < 0) return null
+  const name = cleanAttachmentName(ref.name)
+  if (type === 'file') {
+    return { type: 'file', attachment: { attachmentId, name, bytes } }
+  }
+  const width = Number(ref.width)
+  const height = Number(ref.height)
+  if (!IMAGE_MEDIA_TYPES.has(ref.mediaType)
+    || !Number.isSafeInteger(width) || width <= 0
+    || !Number.isSafeInteger(height) || height <= 0) return null
+  const attachment = { attachmentId, mediaType: ref.mediaType, bytes, width, height }
+  if (name) attachment.name = name
+  const original = ref.originalDimensions
+  if (original && typeof original === 'object'
+    && Number.isSafeInteger(original.width) && original.width > 0
+    && Number.isSafeInteger(original.height) && original.height > 0) {
+    attachment.originalDimensions = { width: original.width, height: original.height }
+  }
+  return { type: 'image', attachment }
+}
+
+function attachmentKey(block) {
+  return `${block.type}:${block.attachment.attachmentId}:${block.attachment.name ?? ''}`
+}
+
+/** @param {unknown} value */
+function cleanAttachmentList(value) {
+  if (!Array.isArray(value)) return null
+  const out = []
+  const seen = new Set()
+  for (const raw of value) {
+    const block = cleanAttachmentBlock(raw)
+    if (!block) return null
+    const key = attachmentKey(block)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(block)
+    if (out.length > MAX_ATTACHMENTS_PER_INSPIRATION) break
+  }
+  return out
+}
+
+function itemAttachments(item) {
+  return Array.isArray(item?.attachments) ? item.attachments : []
+}
+
+function formatBytes(bytes) {
+  const value = Number(bytes)
+  if (!Number.isFinite(value) || value < 0) return ''
+  if (value < 1024) return `${value} B`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(value < 10 * 1024 ? 1 : 0)} KB`
+  return `${(value / (1024 * 1024)).toFixed(value < 10 * 1024 * 1024 ? 1 : 0)} MB`
+}
+
+function attachmentLabel(block) {
+  const ref = block.attachment
+  if (ref.name) return ref.name
+  return block.type === 'image' ? `图片（${ref.mediaType}）` : '未命名附件'
+}
+
+function describeAttachmentsForModel(item) {
+  const attachments = itemAttachments(item)
+  if (attachments.length === 0) return ''
+  return attachments.map((block) => {
+    const ref = block.attachment
+    const kind = block.type === 'image'
+      ? `图片 ${ref.mediaType}，${ref.width}×${ref.height}`
+      : '文件'
+    return `${attachmentLabel(block)}（${kind}，${formatBytes(ref.bytes)}）`
+  }).join('；')
+}
+
+function activeAttachments(board) {
+  const task = activeTask(board)
+  if (!task) return []
+  const seen = new Map()
+  for (const item of task.inspirations || []) {
+    if (item.status !== 'active') continue
+    for (const raw of itemAttachments(item)) {
+      const block = cleanAttachmentBlock(raw)
+      if (!block) continue
+      const key = `${block.type}:${block.attachment.attachmentId}`
+      if (!seen.has(key)) seen.set(key, block)
+    }
+  }
+  return [...seen.values()]
+}
+
+function deliveryAttachments(board) {
+  const all = activeAttachments(board)
+  const files = all.filter(block => block.type === 'file').slice(0, MAX_DELIVERY_FILES)
+  const images = all.filter(block => block.type === 'image')
+  const recentImages = images.slice(-MAX_DELIVERY_IMAGES)
+  const keep = new Set([...files, ...recentImages].map(block => `${block.type}:${block.attachment.attachmentId}`))
+  return all.filter(block => keep.has(`${block.type}:${block.attachment.attachmentId}`))
 }
 
 function deriveTitle(text) {
@@ -208,9 +328,53 @@ function applyOp(state, payload, meta) {
     }
   }
 
+  if (payload.attachments !== undefined && op !== 'inspire.add' && op !== 'inspire.attach') {
+    return reject('该操作不支持附件')
+  }
+
+  // Composer attachments are admitted by DSH's command executor *after*
+  // command/run is logged. The first (visible) command therefore validates and
+  // records a deferred intent without touching the board; the handler then
+  // executes one hidden command carrying the durable attachment references.
+  // That hidden command is the single state transition and delivery trigger.
+  if (payload.deferAttachments === true) {
+    if (op !== 'inspire.add' && op !== 'inspire.attach') return reject('该操作不支持附件')
+    const count = Number(payload.attachmentCount)
+    if (!Number.isSafeInteger(count) || count <= 0) return reject('请选择要上传的附件')
+    if (count > MAX_ATTACHMENTS_PER_INSPIRATION) {
+      return reject(`每条灵感最多添加 ${MAX_ATTACHMENTS_PER_INSPIRATION} 个附件`)
+    }
+    if (op === 'inspire.add') {
+      const text = cleanText(payload.text === undefined ? '' : payload.text, MAX_TEXT)
+      if (text === null) return reject('灵感内容格式不正确')
+      return {
+        state,
+        result: resultOf(true, op, { requiresApply: true, visible: !hidden, deferred: true }),
+      }
+    }
+    if (!active) return reject('当前还没有任务卡')
+    const target = active.inspirations.find(item => item.id === String(payload.id ?? ''))
+    if (!target) return reject('找不到这条灵感（可能已被删除）')
+    if (target.status !== 'active') return reject('已撤回的灵感不能添加附件，请先恢复')
+    if (itemAttachments(target).length + count > MAX_ATTACHMENTS_PER_INSPIRATION) {
+      return reject(`每条灵感最多添加 ${MAX_ATTACHMENTS_PER_INSPIRATION} 个附件`)
+    }
+    return {
+      state,
+      result: resultOf(true, op, { requiresApply: true, visible: !hidden, deferred: true }),
+    }
+  }
+
   if (op === 'inspire.add') {
-    const text = cleanText(payload.text, MAX_TEXT)
-    if (!text) return reject('灵感内容不能为空')
+    const attachments = Object.prototype.hasOwnProperty.call(payload, 'attachments')
+      ? cleanAttachmentList(payload.attachments)
+      : []
+    if (attachments === null) return reject('附件信息格式不正确')
+    if (attachments.length > MAX_ATTACHMENTS_PER_INSPIRATION) {
+      return reject(`每条灵感最多添加 ${MAX_ATTACHMENTS_PER_INSPIRATION} 个附件`)
+    }
+    const text = cleanText(payload.text === undefined ? '' : payload.text, MAX_TEXT)
+    if (text === null || (!text && attachments.length === 0)) return reject('灵感内容不能为空')
     let idSeq = state.idSeq
     let taskId = state.activeTaskId
     let target = active
@@ -218,7 +382,9 @@ function applyOp(state, payload, meta) {
     if (!target) {
       idSeq += 1
       taskId = `task-${idSeq}`
-      target = newTask(taskId, at, { title: deriveTitle(text) })
+      target = newTask(taskId, at, {
+        title: deriveTitle(text || (attachments[0] ? attachments[0].attachment.name : '')),
+      })
       nextTasks = [...tasks, target]
     }
     idSeq += 1
@@ -229,6 +395,7 @@ function applyOp(state, payload, meta) {
       updatedAt: at,
       status: 'active',
       commandId: meta.commandId,
+      attachments,
     }
     const updatedTask = {
       ...target,
@@ -260,7 +427,7 @@ function applyOp(state, payload, meta) {
     if (op === 'inspire.edit') {
       if (target.status !== 'active') return reject('已撤回的灵感不能编辑，请先恢复')
       const text = cleanText(payload.text, MAX_TEXT)
-      if (!text) return reject('灵感内容不能为空')
+      if (text === null || (!text && itemAttachments(target).length === 0)) return reject('灵感内容不能为空')
       if (text === target.text) return reject('灵感内容没有变化')
       nextInspirations = active.inspirations.map((item, i) => (
         i === index ? { ...item, text, updatedAt: at } : item
@@ -286,6 +453,69 @@ function applyOp(state, payload, meta) {
       rev: state.rev + 1,
       applyRev: state.applyRev + (requiresApply ? 1 : 0),
     }, { taskId: active.id, inspirationId })
+  }
+
+  if (op === 'inspire.attach') {
+    if (!active) return reject('当前还没有任务卡')
+    const index = active.inspirations.findIndex(item => item.id === String(payload.id ?? ''))
+    if (index < 0) return reject('找不到这条灵感（可能已被删除）')
+    const target = active.inspirations[index]
+    if (target.status !== 'active') return reject('已撤回的灵感不能添加附件，请先恢复')
+    const incoming = cleanAttachmentList(payload.attachments)
+    if (incoming === null) return reject('附件信息格式不正确')
+    if (incoming.length === 0) return reject('请选择要上传的附件')
+    const existing = itemAttachments(target)
+    const known = new Set(existing.map(attachmentKey))
+    const fresh = incoming.filter((block) => {
+      const key = attachmentKey(block)
+      if (known.has(key)) return false
+      known.add(key)
+      return true
+    })
+    if (fresh.length === 0) return reject('所选附件已经添加过了')
+    if (existing.length + fresh.length > MAX_ATTACHMENTS_PER_INSPIRATION) {
+      return reject(`每条灵感最多添加 ${MAX_ATTACHMENTS_PER_INSPIRATION} 个附件`)
+    }
+    const nextInspirations = active.inspirations.map((item, i) => (
+      i === index ? { ...item, attachments: [...existing, ...fresh], updatedAt: at } : item
+    ))
+    tasks[activeIndex] = { ...active, inspirations: nextInspirations, updatedAt: at }
+    return commit({
+      tasks,
+      rev: state.rev + 1,
+      applyRev: state.applyRev + (requiresApply ? 1 : 0),
+    }, { taskId: active.id, inspirationId: target.id, attachmentsAdded: fresh.length })
+  }
+
+  if (op === 'inspire.detach') {
+    if (!active) return reject('当前还没有任务卡')
+    const index = active.inspirations.findIndex(item => item.id === String(payload.id ?? ''))
+    if (index < 0) return reject('找不到这条灵感（可能已被删除）')
+    const target = active.inspirations[index]
+    if (target.status !== 'active') return reject('已撤回的灵感不能移除附件，请先恢复')
+    const type = payload.type === 'image' || payload.type === 'file' ? payload.type : ''
+    const attachmentId = typeof payload.attachmentId === 'string' ? payload.attachmentId : ''
+    const name = cleanAttachmentName(payload.name)
+    const existing = itemAttachments(target)
+    const removeIndex = existing.findIndex(block => (
+      block.type === type
+      && block.attachment.attachmentId === attachmentId
+      && cleanAttachmentName(block.attachment.name) === name
+    ))
+    if (removeIndex < 0) return reject('找不到这个附件（可能已被移除）')
+    const remaining = existing.filter((_, i) => i !== removeIndex)
+    if (!target.text && remaining.length === 0) {
+      return reject('灵感内容不能为空，请直接删除这条灵感')
+    }
+    const nextInspirations = active.inspirations.map((item, i) => (
+      i === index ? { ...item, attachments: remaining, updatedAt: at } : item
+    ))
+    tasks[activeIndex] = { ...active, inspirations: nextInspirations, updatedAt: at }
+    return commit({
+      tasks,
+      rev: state.rev + 1,
+      applyRev: state.applyRev + (requiresApply ? 1 : 0),
+    }, { taskId: active.id, inspirationId: target.id })
   }
 
   if (op === 'card.update') {
@@ -433,7 +663,10 @@ function describeBoardForModel(board) {
     `验收标准：\n${bulletList(task.acceptance, '  ')}`,
     `禁区：\n${bulletList(task.forbidden, '  ')}`,
     `优先级：\n${bulletList(task.priorities, '  ')}`,
-    `生效中的灵感（${active.length} 条）：\n${active.length ? active.map(item => `  - [${item.id}] ${item.text}`).join('\n') : '  （无）'}`,
+    `生效中的灵感（${active.length} 条）：\n${active.length ? active.map((item) => {
+      const attachments = describeAttachmentsForModel(item)
+      return `  - [${item.id}] ${item.text || '（仅附件）'}${attachments ? `\n    附件：${attachments}` : ''}`
+    }).join('\n') : '  （无）'}`,
     inactive > 0 ? `已撤回或删除的灵感：${inactive} 条（不再有效）。` : '',
   ].filter(Boolean).join('\n')
 }
@@ -457,18 +690,36 @@ function buildUpdateText(board) {
     `优先级：\n${bulletList(task.priorities)}`,
     '',
     '【仍然有效的灵感】',
-    active.length ? active.map((item, index) => `${index + 1}. [${item.id}] ${item.text}`).join('\n') : '（无有效灵感，请仅依据任务卡与此前用户消息）',
+    active.length ? active.map((item, index) => {
+      const attachments = describeAttachmentsForModel(item)
+      return `${index + 1}. [${item.id}] ${item.text || '（仅附件）'}${attachments ? `\n   附件：${attachments}` : ''}`
+    }).join('\n') : '（无有效灵感，请仅依据任务卡与此前用户消息）',
     inactive > 0 ? `（另有 ${inactive} 条灵感已撤回或被删除，均已失效，不要继续执行。）` : '',
     '',
     '【执行要求】',
-    '1. 新灵感与当前任务卡优先于此前相冲突的要求。保留不受影响且不冲突的已完成工作与产出，只修正受影响的部分和后续计划，不要推倒重做。',
-    '2. 上述任务卡字段是当前最新结果：若它已与某条灵感原文不同（例如用户手动删改了字段，或撤回了灵感），以当前任务卡字段为准，不要把已删除的内容加回来；已撤回或被删除的灵感一律失效。',
-    '3. 先调用 inspiration_board(action="update_card", ...) 做必要的合并：加入有效新灵感带来的要求，移除因撤回或手改而失效的条目，保留未涉及的字段，只写有依据的内容，不要编造；然后直接按最新任务继续当前工作。',
-    '4. 不要在主对话里口头确认、复述这次更新或提及本提示；用户已经看到轻量标记。',
+  ]
+  const requirements = [
+    '新灵感与当前任务卡优先于此前相冲突的要求。保留不受影响且不冲突的已完成工作与产出，只修正受影响的部分和后续计划，不要推倒重做。',
+    '上述任务卡字段是当前最新结果：若它已与某条灵感原文不同（例如用户手动删改了字段，或撤回了灵感），以当前任务卡字段为准，不要把已删除的内容加回来；已撤回或被删除的灵感一律失效。',
+    '先调用 inspiration_board(action="update_card", ...) 做必要的合并：加入有效新灵感带来的要求，移除因撤回或手改而失效的条目，保留未涉及的字段，只写有依据的内容，不要编造；然后直接按最新任务继续当前工作。',
+    '随本条消息附带的图片或文件就是仍然有效灵感的附件，请直接查看图片或读取文件并纳入工作；不要在任务卡里抄写文件内容。已撤回或删除灵感的附件同样失效。',
   ]
   if (!task.goal) {
-    lines.push('5. 任务卡目标尚未填写：请根据有效灵感和当前上下文，先调用 update_card 补全目标。')
+    requirements.push('任务卡目标尚未填写：请根据有效灵感和当前上下文，先调用 update_card 补全目标。')
   }
+  requirements.push('不要在主对话里口头确认、复述这次更新或提及本提示；用户已经看到轻量标记。')
+  const activeBlocks = activeAttachments(board)
+  const deliveredBlocks = deliveryAttachments(board)
+  const omitted = activeBlocks.length - deliveredBlocks.length
+  if (omitted > 0) {
+    const imageCount = deliveredBlocks.filter(block => block.type === 'image').length
+    const fileCount = deliveredBlocks.filter(block => block.type === 'file').length
+    lines.push(
+      `（有效附件共 ${activeBlocks.length} 个；受单条消息上限约束，本次携带最近 ${imageCount} 张图片、${fileCount} 个文件。`
+      + `另有 ${omitted} 个有效附件未随本条消息发送，仍保存在任务卡中；需要时可在面板中查看。）`,
+    )
+  }
+  lines.push(...requirements.map((line, index) => `${index + 1}. ${line}`))
   return lines.join('\n')
 }
 
@@ -487,12 +738,15 @@ function buildReminderText(board) {
   ].join('\n')
 }
 
-function makeUserMessage(text, source) {
+function makeUserMessage(text, source, attachments = []) {
   return {
     id: randomUUID(),
     role: 'user',
     createdAt: Date.now(),
-    content: [{ type: 'text', text }],
+    content: [
+      { type: 'text', text },
+      ...attachments.map(cleanAttachmentBlock).filter(Boolean),
+    ],
     source,
   }
 }
@@ -511,6 +765,15 @@ function sendJson(res, status, value) {
   res.setHeader('cache-control', 'no-store')
   res.setHeader('content-length', String(body.length))
   res.end(body)
+}
+
+function contentDisposition(name, inline) {
+  const raw = cleanAttachmentName(name).replace(/[\\/"]/gu, '_') || 'attachment'
+  const fallback = raw.replace(/[^\x20-\x7e]/gu, '_').replace(/["\\]/gu, '_') || 'attachment'
+  const encoded = encodeURIComponent(raw).replace(/['()*]/gu, char => (
+    '%' + char.charCodeAt(0).toString(16).toUpperCase()
+  ))
+  return `${inline ? 'inline' : 'attachment'}; filename="${fallback}"; filename*=UTF-8''${encoded}`
 }
 
 const SYSTEM_GUIDANCE = [
@@ -606,7 +869,7 @@ export async function apply(ctx, _config = {}) {
       kind: UPDATE_KIND,
       applyRev: board.applyRev,
       taskId: board.activeTaskId,
-    })
+    }, deliveryAttachments(board))
   }
 
   function deliverIfPending(agent) {
@@ -703,23 +966,93 @@ export async function apply(ctx, _config = {}) {
     timers.clear()
   }, 'inspiration-board: delivery timers')
 
+  const runCommand = async (agent, payload, submittedAttachments = [], signal) => {
+    const requestSignal = signal ?? new AbortController().signal
+    let execution
+    try {
+      execution = await ctx.commands.execute(
+        agent,
+        `/${COMMAND} ${JSON.stringify(payload)}`,
+        submittedAttachments,
+        requestSignal,
+      )
+    } catch (error) {
+      return { ok: false, error: String(error?.message ?? error) }
+    }
+    if (!execution) return { ok: false, error: '命令不可用' }
+    if (execution.result.kind === 'error') {
+      const text = String(execution.result.text ?? '任务更新失败')
+      return { ok: false, error: text.startsWith(SENTINEL) ? text.slice(SENTINEL.length).trim() : text }
+    }
+    return { ok: true, execution }
+  }
+
   // ---- command ------------------------------------------------------------
   const commandDisposer = ctx.commands.register({
     name: COMMAND,
     description: '灵感快线：实时更新当前对话的任务卡（由输入框旁的「灵感」按钮自动调用）',
-    input: { hint: '写下新灵感，回车更新任务，不打断 AI' },
-    handler: (invocation) => {
+    input: { hint: '写下新灵感，可附图片或文件，回车更新任务，不打断 AI', attachments: true },
+    handler: async (invocation) => {
       try {
-        if (isSubagent(invocation.agent)) {
+        const agent = invocation.agent
+        if (isSubagent(agent)) {
           return { kind: 'error', text: `${SENTINEL} 任务更新仅用于主对话` }
         }
-        const board = readBoard(invocation.agent.session)
+        const board = readBoard(agent.session)
         const outcome = board.commands[String(invocation.commandId)]
         if (!outcome) return { kind: 'error', text: `${SENTINEL} 无法识别这次任务更新` }
         if (!outcome.applied) {
           return { kind: 'error', text: `${SENTINEL} ${outcome.error || '任务更新无效'}` }
         }
-        deliverIfPending(invocation.agent)
+
+        const rawAttachments = Array.isArray(invocation.attachments) ? invocation.attachments : []
+        const admitted = rawAttachments.length > 0 ? cleanAttachmentList(rawAttachments) : []
+        if (admitted === null) return { kind: 'error', text: `${SENTINEL} 附件信息格式不正确` }
+        if (admitted.length > MAX_ATTACHMENTS_PER_INSPIRATION) {
+          return { kind: 'error', text: `${SENTINEL} 每条灵感最多添加 ${MAX_ATTACHMENTS_PER_INSPIRATION} 个附件` }
+        }
+        const decoded = decodeArgs(invocation.rawInput)
+        const payload = decoded.payload
+
+        if (outcome.deferred) {
+          if (!payload || payload.deferAttachments !== true) {
+            return { kind: 'error', text: `${SENTINEL} 这次任务更新不完整，请重试` }
+          }
+          if (admitted.length === 0) {
+            return { kind: 'error', text: `${SENTINEL} 没有收到可保存的附件，请重新选择文件` }
+          }
+          const finalPayload = {
+            ...payload,
+            hidden: true,
+            attachments: admitted,
+            attachmentCount: admitted.length,
+          }
+          delete finalPayload.deferAttachments
+          const inner = await runCommand(agent, finalPayload, [], invocation.signal)
+          if (!inner.ok) return { kind: 'error', text: `${SENTINEL} 附件保存失败：${inner.error}` }
+          return { kind: 'success', text: `${SENTINEL} 已记录本次任务更新` }
+        }
+
+        if (admitted.length > 0) {
+          // A manually typed `/inspire idea` (or another non-deferred add) has
+          // already been folded as text. Attach the admitted blocks to that
+          // exact new inspiration; `by: "ai"` keeps this internal completion
+          // from counting as a second user update revision.
+          if (!payload || payload.op !== 'inspire.add' || !outcome.inspirationId) {
+            return { kind: 'error', text: `${SENTINEL} 这次任务更新不能附带附件` }
+          }
+          const inner = await runCommand(agent, {
+            op: 'inspire.attach',
+            by: 'ai',
+            hidden: true,
+            id: outcome.inspirationId,
+            attachments: admitted,
+          }, [], invocation.signal)
+          if (!inner.ok) return { kind: 'error', text: `${SENTINEL} 附件保存失败：${inner.error}` }
+          return { kind: 'success', text: `${SENTINEL} 已记录本次任务更新` }
+        }
+
+        deliverIfPending(agent)
         return { kind: 'success', text: `${SENTINEL} 已记录本次任务更新` }
       } catch (error) {
         return { kind: 'error', text: `${SENTINEL} 任务更新失败：${String(error?.message ?? error)}` }
@@ -799,22 +1132,6 @@ export async function apply(ctx, _config = {}) {
     },
   }), 'inspiration-board: system guidance')
 
-  const runCommand = async (agent, payload) => {
-    const controller = new AbortController()
-    let execution
-    try {
-      execution = await ctx.commands.execute(agent, `/${COMMAND} ${JSON.stringify(payload)}`, [], controller.signal)
-    } catch (error) {
-      return { ok: false, error: String(error?.message ?? error) }
-    }
-    if (!execution) return { ok: false, error: '命令不可用' }
-    if (execution.result.kind === 'error') {
-      const text = String(execution.result.text ?? '任务更新失败')
-      return { ok: false, error: text.startsWith(SENTINEL) ? text.slice(SENTINEL.length).trim() : text }
-    }
-    return { ok: true, execution }
-  }
-
   const tool = {
     name: 'inspiration_board',
     host: 'independent',
@@ -889,7 +1206,20 @@ export async function apply(ctx, _config = {}) {
   }
   ctx.effect(() => ctx.tools.register(tool), 'inspiration-board: model tool')
 
-  // ---- authenticated state read for the desktop client -------------------
+  // ---- authenticated reads for the desktop client -------------------------
+  const readBoardForRequest = async (sessionId) => {
+    const liveSession = ctx.sessions.get(sessionId)
+    if (liveSession) {
+      return { board: readBoard(liveSession), liveAgent: ctx.agents.get(sessionId) ?? null }
+    }
+    try {
+      const data = await ctx.sessionData.open(sessionId, { mode: 'read' })
+      return { board: readBoard(data), liveAgent: null }
+    } catch {
+      return null
+    }
+  }
+
   const stateRoute = async (req, res) => {
     try {
       if (req.method !== 'GET') {
@@ -901,20 +1231,9 @@ export async function apply(ctx, _config = {}) {
       if (!sessionId || sessionId.length > 200) {
         return sendJson(res, 400, { ok: false, error: '缺少 sessionId' })
       }
-      let board
-      let liveAgent = null
-      const liveSession = ctx.sessions.get(sessionId)
-      if (liveSession) {
-        board = readBoard(liveSession)
-        liveAgent = ctx.agents.get(sessionId) ?? null
-      } else {
-        try {
-          const data = await ctx.sessionData.open(sessionId, { mode: 'read' })
-          board = readBoard(data)
-        } catch {
-          return sendJson(res, 404, { ok: false, error: '找不到这个对话，或它尚未保存' })
-        }
-      }
+      const found = await readBoardForRequest(sessionId)
+      if (!found) return sendJson(res, 404, { ok: false, error: '找不到这个对话，或它尚未保存' })
+      const { board, liveAgent } = found
       // `commands` is the handler's own correlation table; the client only
       // needs the task card, revisions, and agent liveness.
       const { commands: _commands, ...publicBoard } = board
@@ -929,12 +1248,140 @@ export async function apply(ctx, _config = {}) {
       return sendJson(res, 500, { ok: false, error: String(error?.message ?? error) })
     }
   }
+
+  const attachmentRoute = async (req, res) => {
+    try {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.setHeader('allow', 'GET, HEAD')
+        return sendJson(res, 405, { ok: false, error: 'method not allowed' })
+      }
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const sessionId = url.searchParams.get('sessionId') ?? ''
+      const attachmentId = url.searchParams.get('attachmentId') ?? ''
+      const type = url.searchParams.get('type') ?? ''
+      const name = cleanAttachmentName(url.searchParams.get('name') ?? '')
+      if (!sessionId || sessionId.length > 200 || !ATTACHMENT_ID_PATTERN.test(attachmentId)
+        || (type !== 'image' && type !== 'file')) {
+        return sendJson(res, 400, { ok: false, error: '附件参数不完整' })
+      }
+      const found = await readBoardForRequest(sessionId)
+      if (!found) return sendJson(res, 404, { ok: false, error: '找不到这个对话，或它尚未保存' })
+
+      let block = null
+      for (const task of found.board.tasks || []) {
+        for (const item of task.inspirations || []) {
+          for (const raw of itemAttachments(item)) {
+            const candidate = cleanAttachmentBlock(raw)
+            if (candidate && candidate.type === type
+              && candidate.attachment.attachmentId === attachmentId
+              && cleanAttachmentName(candidate.attachment.name) === name) {
+              block = candidate
+              break
+            }
+          }
+          if (block) break
+        }
+        if (block) break
+      }
+      if (!block) return sendJson(res, 404, { ok: false, error: '找不到这个附件，或它已不属于当前任务卡' })
+
+      const download = url.searchParams.get('download') === '1'
+      if (block.type === 'image') {
+        let stored
+        try {
+          stored = await ctx.attachments.readImage(block.attachment)
+        } catch {
+          return sendJson(res, 404, { ok: false, error: '附件不可用或已被删除' })
+        }
+        const body = Buffer.from(stored.data)
+        res.statusCode = 200
+        res.setHeader('content-type', stored.ref.mediaType)
+        res.setHeader('content-length', String(body.length))
+        res.setHeader('cache-control', 'private, no-store')
+        res.setHeader('x-content-type-options', 'nosniff')
+        res.setHeader('content-security-policy', "default-src 'none'; sandbox")
+        res.setHeader('content-disposition', contentDisposition(stored.ref.name || attachmentLabel(block), !download))
+        if (req.method === 'HEAD') return res.end()
+        return res.end(body)
+      }
+
+      // Files are served as downloads only, byte-for-byte and streamed with
+      // backpressure. Read the first chunk before committing headers so a
+      // missing/corrupt store object still produces a JSON 404.
+      let iterator
+      let first
+      try {
+        iterator = ctx.attachments.readFileStream(block.attachment)[Symbol.asyncIterator]()
+        first = await iterator.next()
+      } catch {
+        return sendJson(res, 404, { ok: false, error: '附件不可用或已被删除' })
+      }
+      res.statusCode = 200
+      res.setHeader('content-type', 'application/octet-stream')
+      res.setHeader('content-length', String(block.attachment.bytes))
+      res.setHeader('cache-control', 'private, no-store')
+      res.setHeader('x-content-type-options', 'nosniff')
+      res.setHeader('content-disposition', contentDisposition(block.attachment.name || attachmentLabel(block), false))
+      if (req.method === 'HEAD') {
+        if (typeof iterator.return === 'function') {
+          try { await iterator.return() } catch { /* the response headers are already validated */ }
+        }
+        return res.end()
+      }
+
+      const buffered = []
+      const writeChunk = async (chunk) => {
+        if (res.destroyed) throw new Error('client disconnected')
+        const buffer = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+        if (typeof res.write !== 'function') {
+          buffered.push(buffer)
+          return
+        }
+        if (res.write(buffer)) return
+        await new Promise((resolve) => {
+          const done = () => {
+            if (typeof res.off === 'function') res.off('drain', done)
+            if (typeof res.off === 'function') res.off('close', done)
+            resolve()
+          }
+          res.once('drain', done)
+          res.once('close', done)
+        })
+      }
+      try {
+        if (!first.done) {
+          await writeChunk(first.value)
+          while (true) {
+            const next = await iterator.next()
+            if (next.done) break
+            await writeChunk(next.value)
+          }
+        }
+        if (typeof res.write === 'function') res.end()
+        else res.end(Buffer.concat(buffered))
+      } catch (error) {
+        if (!res.headersSent) return sendJson(res, 500, { ok: false, error: '读取附件失败' })
+        if (typeof res.destroy === 'function') res.destroy(error)
+        else res.end()
+      }
+    } catch (error) {
+      if (!res.headersSent) return sendJson(res, 500, { ok: false, error: String(error?.message ?? error) })
+      if (typeof res.destroy === 'function') res.destroy(error)
+    }
+  }
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: '/inspiration-board/state',
     auth: 'required',
     handler: stateRoute,
   }), 'inspiration-board: state route')
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/inspiration-board/attachment',
+    auth: 'required',
+    handler: attachmentRoute,
+  }), 'inspiration-board: attachment route')
 }
 
 export const __test = {
@@ -944,4 +1391,6 @@ export const __test = {
   buildUpdateText,
   buildReminderText,
   activeTask,
+  cleanAttachmentBlock,
+  deliveryAttachments,
 }
