@@ -161,6 +161,41 @@ test('English prompt carries the same card and excludes withdrawn text', () => {
   assert.match(prompt, /Continue directly/)
 })
 
+test('quoted answer excerpts stay attached to their inspiration and enter follow-up context', () => {
+  const quote = '  第一步先保留现有接口。\n第二步再增加新入口。  '
+  let result = Core.applyOp(Core.createEmptyBoard(), { op: 'inspire.add', text: '把第二步改成可选的', quote }, NOW)
+  assert.equal(result.ok, true)
+  let board = result.board
+  const item = Core.activeTask(board).inspirations[0]
+  assert.equal(item.quote, '第一步先保留现有接口。 第二步再增加新入口。')
+  assert.match(Core.buildUpdatePrompt(board, 'zh'), /针对你此前回答中的片段：“第一步先保留现有接口。 第二步再增加新入口。”/)
+  assert.match(Core.buildUpdatePrompt(board, 'zh'), /我的补充\/修改：把第二步改成可选的/)
+  assert.match(Core.buildUpdatePrompt(board, 'zh'), /不要只复述引用/)
+  const english = Core.buildUpdatePrompt(board, 'en')
+  assert.match(english, /Re: your earlier answer: "第一步先保留现有接口。 第二步再增加新入口。"/)
+  assert.match(english, /My requested change: 把第二步改成可选的/)
+  assert.match(english, /not the quote alone/)
+  result = Core.applyOp(board, { op: 'inspire.withdraw', id: item.id }, NOW + 10)
+  board = result.board
+  assert.doesNotMatch(Core.buildUpdatePrompt(board, 'zh'), /第一步先保留现有接口/)
+  result = Core.applyOp(board, { op: 'inspire.restore', id: item.id }, NOW + 20)
+  board = result.board
+  assert.match(Core.buildUpdatePrompt(board, 'zh'), /第一步先保留现有接口/)
+  const longQuote = '引'.repeat(1500)
+  assert.ok(Core.cleanQuote(longQuote).length <= 1201)
+  assert.equal(Core.cleanQuote(undefined), '')
+})
+
+test('conversation ids are extracted from web and desktop route forms', () => {
+  assert.equal(Core.conversationIdFromUrl('https://chatgpt.com/c/abc_123-X'), 'abc_123-X')
+  assert.equal(Core.conversationIdFromUrl('app://-/index.html?initialRoute=%2Fchatgpt%2Fc%2Fconv-42'), 'conv-42')
+  assert.equal(Core.conversationIdFromUrl('https://chatgpt.com/conversations/legacy-7'), 'legacy-7')
+  assert.equal(Core.conversationIdFromUrl('app://-/index.html?conversationId=desk-9&x=1'), 'desk-9')
+  assert.equal(Core.conversationIdFromUrl('app://-/index.html?chatId=chat-2'), 'chat-2')
+  assert.equal(Core.conversationIdFromUrl('https://chatgpt.com/'), null)
+  assert.equal(Core.conversationIdFromUrl(undefined), null)
+})
+
 test('manifest and extension resources are self-contained', () => {
   const root = path.resolve(__dirname, '..')
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'))

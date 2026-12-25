@@ -17,6 +17,7 @@
   const MAX_TEXT = 8000
   const MAX_ITEM = 2000
   const MAX_ITEMS = 80
+  const MAX_QUOTE = 1200
 
   function createEmptyBoard() {
     return {
@@ -64,6 +65,31 @@
     const collapsed = String(text || '').replace(/\s+/gu, ' ').trim()
     if (!collapsed) return '未命名任务'
     return collapsed.length > 26 ? collapsed.slice(0, 26) + '…' : collapsed
+  }
+
+  /**
+   * Extract a stable conversation id from web or desktop-app URLs.
+   * Desktop builds may keep routes in an encoded initialRoute query parameter.
+   */
+  function conversationIdFromUrl(href) {
+    let value = String(href || '')
+    try { value = decodeURIComponent(value) } catch { /* keep the raw URL */ }
+    const patterns = [
+      /\/c\/([A-Za-z0-9_-]+)/,
+      /\/conversations?\/([A-Za-z0-9_-]+)/i,
+      /[?&#](?:conversationId|chatId|threadId)=([A-Za-z0-9_-]+)/i,
+    ]
+    for (const pattern of patterns) {
+      const match = value.match(pattern)
+      if (match) return match[1]
+    }
+    return null
+  }
+
+  function cleanQuote(value) {
+    if (typeof value !== 'string') return ''
+    const quote = value.replace(/\s+/gu, ' ').trim()
+    return quote.length > MAX_QUOTE ? quote.slice(0, MAX_QUOTE) + '…' : quote
   }
 
   function readFields(payload) {
@@ -125,6 +151,7 @@
     if (op === 'inspire.add') {
       const text = cleanText(payload.text, MAX_TEXT)
       if (!text) return fail('EMPTY_TEXT')
+      const quote = cleanQuote(payload.quote)
       let idSeq = board.idSeq
       let target = active
       let taskId = board.activeTaskId
@@ -145,6 +172,7 @@
         updatedAt: at,
         status: 'active',
       }
+      if (quote) inspiration.quote = quote
       const updated = Object.assign({}, target, {
         inspirations: target.inspirations.concat([inspiration]),
         updatedAt: at,
@@ -261,6 +289,16 @@
     return items.map((item, index) => '  ' + (index + 1) + '. ' + item).join('\n')
   }
 
+  function inspirationLines(items, english) {
+    return items.map((item, index) => {
+      const quote = cleanQuote(item.quote)
+      if (!quote) return '  ' + (index + 1) + '. ' + item.text
+      return english
+        ? '  ' + (index + 1) + '. Re: your earlier answer: "' + quote + '"\n     My requested change: ' + item.text
+        : '  ' + (index + 1) + '. 针对你此前回答中的片段：“' + quote + '”\n     我的补充/修改：' + item.text
+    }).join('\n')
+  }
+
   /**
    * Build the follow-up message that carries the current task card into the
    * ChatGPT conversation. Only active inspirations are included; withdrawn
@@ -286,13 +324,14 @@
         'Priorities:\n' + listLines(task.priorities, 'en'),
         '',
         '[Still-active inspirations]',
-        active.length ? active.map((item, index) => '  ' + (index + 1) + '. ' + item.text).join('\n') : '  (none)',
+        active.length ? inspirationLines(active, true) : '  (none)',
         inactive > 0 ? '  (' + inactive + ' inspiration(s) were withdrawn or deleted and are no longer active. Do not follow them.)' : '',
         '',
         '[How to proceed]',
         '1. The task card above is authoritative where it differs from an older inspiration text; withdrawn or deleted items are no longer requirements.',
         '2. Continue directly from where you are. Do not ask whether to continue and do not merely acknowledge this update; make the next useful progress on the updated task.',
-        '3. The task card lives in my browser extension and is maintained by me. Do not claim to have edited the card; follow it.',
+        '3. The task card lives in my Inspiration Board extension/desktop adapter and is maintained by me. Do not claim to have edited the card; follow it.',
+        '4. An inspiration with “Re: your earlier answer” refers to that quoted assistant fragment; treat “My requested change” as the requirement to apply, not the quote alone.',
       ]
       return lines.filter(line => line !== '').join('\n')
     }
@@ -309,13 +348,14 @@
       '优先级：\n' + listLines(task.priorities, 'zh'),
       '',
       '【仍然有效的灵感】',
-      active.length ? active.map((item, index) => '  ' + (index + 1) + '. ' + item.text).join('\n') : '  （无）',
+      active.length ? inspirationLines(active, false) : '  （无）',
       inactive > 0 ? '  （另有 ' + inactive + ' 条灵感已撤回或删除，均已失效，不要再执行。）' : '',
       '',
       '【执行要求】',
       '1. 若任务卡字段与某条灵感原文不一致，以当前任务卡为准；已撤回或删除的灵感不再有效。',
       '2. 直接从当前进度继续，不要问“是否继续”，也不只回复确认；立即在更新后的任务上推进下一步。',
-      '3. 任务卡保存在我的浏览器扩展里，由我维护；你不需要声称修改了任务卡，只需按它执行。',
+      '3. 任务卡保存在我的灵感快线扩展/桌面适配器里，由我维护；你不需要声称修改了任务卡，只需按它执行。',
+      '4. 带“针对你此前回答中的片段”的灵感是在针对该引用片段提修改；请以“我的补充/修改”为要求，不要只复述引用。',
     ]
     return lines.filter(line => line !== '').join('\n')
   }
@@ -333,7 +373,9 @@
     hasDeliverableContent,
     buildUpdatePrompt,
     deriveTitle,
+    conversationIdFromUrl,
     cleanText,
     cleanList,
+    cleanQuote,
   }
 })

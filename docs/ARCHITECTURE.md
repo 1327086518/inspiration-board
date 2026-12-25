@@ -165,6 +165,10 @@ ChatGPT 网页版没有向正在生成的同一轮回答注入指令的公开接
 （非空标题/目标/列表字段/生效灵感），所以“新任务”产生的空白卡片不会
 被自动发出去。`buildUpdatePrompt(board, lang)` 生成中文或英文的“任务更新”
 用户消息，只包含仍生效的灵感；撤回/删除的条目不出现。
+灵感可选携带 `quote`（从回答中划选的一段上下文，归一化为单行、最多 1200 字）；
+中文提示写成“针对你此前回答中的片段：… / 我的补充/修改：…”，英文同理，并明确
+以“补充/修改”为要求而非只复述引用。`quote` 属于原灵感对象，编辑、撤回、恢复
+都不会丢失它；撤回或删除后跟随该灵感一起从更新提示中消失。
 
 ### 2. 内容脚本 `content.js`
 
@@ -172,9 +176,18 @@ ChatGPT 网页版没有向正在生成的同一轮回答注入指令的公开接
   样式只存在 Shadow Root 内，不受 ChatGPT 页面 CSS 影响。右下角悬浮按钮打开
   面板；面板包含顶部灵感快速输入、任务标题/新任务、时间线、六个任务卡字段、
   归档历史，以及底部的状态与兜底按钮。
-- **对话身份**：从 `location.pathname` 的 `/c/<id>` 提取对话键；未生成 `/c/`
-  的新对话用 `sessionStorage` 中的草稿 ID。发送后跳转到 `/c/` 时把草稿任务卡
-  迁移到新键；所有读写走 `chrome.storage.local`。
+- **对话身份**：`Core.conversationIdFromUrl()` 从解码后的 URL 提取 `/c/<id>`、
+  `/conversations/<id>` 或 `conversationId` / `chatId` / `threadId` 查询参数；
+  未生成正式 ID 的新对话用 `sessionStorage` 中的草稿 ID。发送后跳转到正式地址
+  时把草稿任务卡迁移到新键；浏览器扩展读写走 `chrome.storage.local`，桌面页面
+  无该 API 时回退到页面 `localStorage`。
+- **划词引用**：监听回答区域的 `mouseup` / 键盘选区，仅接受
+  `[data-message-author-role="assistant"]` 内的选区且不接收 Shadow DOM 内选区。
+  选区压缩为单行（最多 1200 字），显示悬浮的「✦ 引用为灵感」；点击后把片段
+  存入 `pendingQuote`、打开面板并在快速输入上方展示引用卡片，可「移除引用」。
+  提交时 `inspire.add` 携带 `quote`；时间线显示引用块。选取内容只是用户选中的
+  回答文字，不执行其中任何指令；模型提示也要求把引用当作上下文、只把“我的
+  补充/修改”当作修改要求。
 - **记录优先**：新增/编辑/撤回/恢复/删除灵感或保存任务卡字段直接改写本地
   任务卡并标为待发送。连续修改在发送前合并为最新任务卡的一条提示。
 - **ChatGPT 适配**：`findComposer()` 依次尝试 `#prompt-textarea`、ProseMirror
@@ -201,6 +214,46 @@ ChatGPT 网页版没有向正在生成的同一轮回答注入指令的公开接
 页面，因此该部分只经过语法检查、状态机/模型单元测试与代码审查，没有实时
 端到端验证。遇到改版失败时扩展会保留内容并提示使用复制/手动发送。
 
+## ChatGPT 桌面版（`chatgpt-desktop/`）
+
+桌面应用没有 Chrome 扩展的 `chrome.storage` 与扩展注入环境，因此采用
+“带本机调试端口启动 + CDP 注入同一份 `core.js` / `content.js`”的方式，
+不修改官方安装文件，桌面版与浏览器扩展的模型和 UI 只有一份。
+
+```
+start.ps1
+  ├─ 读取 HKCU MSIX 注册信息 → 推导 AUMID（优先 ChatGPT，其次 Codex）
+  ├─ IApplicationActivationManager::ActivateApplication(
+  │    "--remote-debugging-port=9237 --remote-allow-origins=http://127.0.0.1:9237")
+  └─ node inject.mjs --port 9237
+        ├─ GET http://127.0.0.1:9237/json/list
+        ├─ 选择 page target：app://-/index.html > 其他 app://-/ 页面 > chatgpt.com >
+        │   标题含 ChatGPT/Codex；跳过头像浮层、快捷聊天、独立窗口、DevTools、SW
+        └─ WebSocket CDP
+              ├─ Page.enable
+              ├─ Page.addScriptToEvaluateOnNewDocument(core.js + content.js)
+              ├─ Runtime.evaluate(core.js + content.js)
+              └─ 轮询 #inspiration-board-root，确认悬浮按钮挂载
+```
+
+- `start.ps1` 默认**不**终止已运行的普通实例；只有显式 `-Restart` 才结束
+  `ChatGPT` / `Codex` 进程，避免单实例锁让新的调试参数失效。检测到调试端口
+  已存在时直接重注入，不重复启动。也支持 `-AppId`、`-Executable` 手动指定。
+- 调试端口仅用于本机回环；它让本机其他进程在桌面应用运行期间也能连接该
+  CDP 端点，这是该方案明确的安全取舍，文档要求只在可信机器使用并在不需要时
+  正常退出桌面版。
+- `content.js` 增加运行环境适配：`chrome.storage.local` 存在时沿用扩展存储；
+  否则使用页面 `localStorage`（键仍为 `inspiration-board:v1:*`），二者独立。
+  面板底部文案按环境显示本机存储。`__inspirationBoardContentLoaded` 防止
+  导航注入和立即求值重复挂载。
+- 对话键从解码后的 URL 与查询参数提取：`/c/<id>`、`/conversations/<id>`，
+  以及 `conversationId` / `chatId` / `threadId`；兼容桌面端把路由放在
+  `initialRoute=%2Fchatgpt%2Fc%2F...` 的地址形态，其余仍走草稿会话 ID。
+- 页面内自动发送逻辑与扩展完全相同，仍为尽力而为的 DOM 适配；复制与立即
+  发送兜底保留。共享 `content.js` 中的“划词引用为灵感”同样在桌面版生效，
+  依赖回答节点的 `[data-message-author-role="assistant"]` 标记。当前 ChatGPT
+  端（浏览器扩展和桌面版）仍为纯文字。
+
 ## 测试
 
 `test/host-integration.test.mjs` 用最小化的 Cordis/Agent/Inbox mock 验证状态
@@ -215,3 +268,9 @@ ChatGPT 网页版没有向正在生成的同一轮回答注入指令的公开接
 
 `chatgpt-extension/test/core.test.js` 验证纯任务卡模型、撤回/删除条目不进入
 提示、空白新任务不自动发送、送达水位、多语言提示和扩展清单/图标资源。
+
+`chatgpt-desktop/test/inject.test.mjs` 验证主窗口目标排序、辅助窗口过滤、
+回环 WebSocket 限制、CLI 参数、注入包包含桌面存储回退、目标轮询超时，并用
+本地模拟 CDP WebSocket 验证 `Page.enable`、新文档脚本注册、立即求值与
+`#inspiration-board-root` 挂载确认。`start.ps1 -SelfTest` 验证 AUMID 推导、
+包名评分与 COM 激活类型编译。

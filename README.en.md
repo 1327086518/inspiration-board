@@ -5,12 +5,13 @@ English | [简体中文](README.md)
 
 > The AI keeps thinking. You keep steering.
 
-Inspiration Board is an open-source project that turns a new idea — had while an AI is still working — into a task update that does not interrupt the current output. It ships two frontends:
+Inspiration Board is an open-source project that turns a new idea — had while an AI is still working — into a task update that does not interrupt the current output. It ships the DSH Desktop plugin, the ChatGPT browser extension, and a Windows launcher that brings the same ChatGPT overlay to the official ChatGPT / Codex desktop app:
 
 | Component | Runs on | How updates take effect | Location |
 |---|---|---|---|
 | **DSH Desktop plugin** | DeepSeek Harness desktop 0.3.0-rc.5 (main conversations) | **Step-boundary delivery**: inject for the next step while running, steering at turn-stopping, idle wake-up; never stops the current generation | Repository root (`index.js`, `client.js`) |
 | **ChatGPT browser extension** | Chrome / Edge (Chromium) on `chatgpt.com` | **Continue after the answer ends**: ideas are recorded while ChatGPT answers; once the answer finishes the extension submits the update automatically | [`chatgpt-extension/`](chatgpt-extension/README.md) |
+| **ChatGPT desktop launcher (Windows)** | Official ChatGPT / Codex desktop app | Injects the same overlay and end-of-answer continuation through a loopback CDP endpoint; app files are not modified | [`chatgpt-desktop/`](chatgpt-desktop/README.md) |
 
 > Why doesn’t ChatGPT get same-turn injection? ChatGPT’s web app exposes no public interface for steering a response that is already being generated. The extension therefore uses the practical “continue after the current answer ends” model, and the update appears as a visible user message. See the [ChatGPT extension notes](chatgpt-extension/README.md).
 
@@ -18,6 +19,7 @@ Inspiration Board is an open-source project that turns a new idea — had while 
 
 - **Never interrupts the current output**: ideas and task-card edits are recorded while the AI is answering. DSH absorbs them at the next model step; the ChatGPT extension sends the update after the current answer ends.
 - **Structured task card + inspiration timeline**: title, goal, constraints, acceptance criteria, forbidden scope, priorities; every inspiration keeps its original text and can be edited, withdrawn, restored, or deleted.
+- **Quote an answer as inspiration (ChatGPT extension / desktop)**: select a passage in a ChatGPT answer and click **✦ Quote as inspiration**. The selected excerpt is attached to the next inspiration, so the generated follow-up carries both “the original answer fragment” and “your requested change” without copy-pasting or re-explaining which paragraph you mean. This complements live generation guidance: annotate a finished answer precisely, collect several annotations, and deliver them together as one follow-up.
 - **Image and file attachments**: Inspiration mode accepts images (PNG / JPEG / WebP / GIF) and arbitrary ordinary files. The task-card panel can also upload attachments, add files to an existing inspiration, remove one attachment, or download it with a click. Previews and downloads use an authenticated route; active attachments travel with the task update to the AI, while withdrawn or deleted inspirations stop delivering theirs.
 - **New ideas win, quietly**: delivered context tells the AI to keep unaffected work and revise only what is affected. Withdrawn, deleted, or manually edited items are not mechanically re-added.
 - **Editable fields**: list fields take one item per line; every manual change triggers a task update.
@@ -68,10 +70,22 @@ npm pack
 3. Click **Load unpacked** and choose the `chatgpt-extension` directory.
 4. Open or refresh `https://chatgpt.com`. A **✦ Inspire** floating button at the bottom-right means the extension loaded.
 
+### Component C: ChatGPT desktop app (Windows)
+
+For the official ChatGPT / Codex Windows desktop app. Requires Windows 10/11 and Node.js 22+; no `npm install` and no Chrome-extension support in the desktop app is needed.
+
+```powershell
+# First run: this closes any running ChatGPT / Codex desktop process; save unsent drafts first
+powershell -NoProfile -ExecutionPolicy Bypass -File .\chatgpt-desktop\start.ps1 -Restart
+```
+
+The launcher starts the desktop app with a loopback debugging port and injects the inspiration overlay into its main window. A **✦ Inspire** button at the bottom-right means it is active. While that launcher-started app remains open, rerun the script without `-Restart` to re-inject; after the desktop app exits or restarts, run the launcher again. See [`chatgpt-desktop/README.md`](chatgpt-desktop/README.md) (Chinese) for options, security notes, and troubleshooting.
+
 ### Verify the installation
 
 - **DSH**: open a main conversation. The composer tool row should show **Inspire** and **Task card**. Turn on **Inspire**; a `/inspire` chip appears at the start of the input. Send a test inspiration. Chat should show a “Task updated” marker and the panel should contain the new entry. See [Verification scope](#verification-scope).
 - **ChatGPT**: open any conversation on `chatgpt.com`; the **✦ Inspire** button appears at the bottom-right. Open the panel, write an inspiration in the top input and press Enter. The entry appears in the timeline with a pending status. Once the current answer ends (about one second later), the “Task update” message is sent automatically — or use the panel’s copy / send-now fallback.
+- **ChatGPT desktop (Windows)**: after running the launcher, the **✦ Inspire** button appears at the bottom-right of the desktop window. Record an inspiration and it shows the pending state; when the answer ends the follow-up is submitted automatically, or use the copy / send-now fallback.
 
 ## Usage — DSH Desktop plugin
 
@@ -117,7 +131,8 @@ Ordinary messages still use DSH’s normal delivery behavior. For each ordinary 
 - **ChatGPT**: cards live in browser `chrome.storage.local`, keyed by conversation path. They do not sync across devices; clearing extension data removes them.
 - **DSH subagent isolation**: subagent sessions get no card, guidance, or reminder, and tool calls from them are refused.
 - **ChatGPT extension**: no telemetry, no third-party upload, no account credentials. Automatic sending depends on page structure and selectors; on failure content is retained and can be copied or sent manually.
-- The DSH side accepts text, images, and ordinary file attachments; the ChatGPT extension remains plain text only. Attachments stay on this machine and are made readable to the AI, so do not upload content you do not want the model to read.
+- **ChatGPT desktop boundary**: the Windows launcher injects through the app's **loopback-only remote debugging port**, so use it only on a trusted computer; while that desktop instance runs, other local processes can connect to the port. When you do not need it, quit the launcher-started app and open ChatGPT normally. Desktop and browser task cards use separate local storage and do not sync. Other platforms have no one-click launcher; `inject.mjs` can only attach to an app you already started with CDP enabled.
+- The DSH side accepts text, images, and ordinary file attachments; the ChatGPT extension and desktop adapter remain plain text only. Attachments stay on this machine and are made readable to the AI, so do not upload content you do not want the model to read.
 
 ## Overwrite protection
 
@@ -136,7 +151,8 @@ npm pack         # build the DSH plugin package; prepack runs check and test
 
 - [Host integration tests](test/host-integration.test.mjs): minimal Cordis/Agent/Inbox mocks covering card creation, AI card updates, inspiration add/coalescing, delivery watermarks, delivered vs applied state, stale/wrong-task save rejection, edit/withdraw/restore/delete, turn-stopping steering, idle wake, no wake after abort, subagent isolation, and no-op acknowledgement; attachment coverage includes deferred commit, attach/detach, attachment-only inspirations, no raw bytes in the log, attachment blocks in updates, withdraw/restore, and authenticated download routes.
 - [Client smoke tests](test/client-smoke.test.mjs): conversation definitions for the marker and hidden context, control rendering and claim creation, chip-only exit without flattening the draft, entering/submitting inspiration mode with attachments, direct panel uploads of images and ordinary files, the two-step attachment removal confirmation, the over-limit delivery notice, and attachment-card plus loading/empty/error/loaded/awaiting/applied rendering.
-- [ChatGPT extension core tests](chatgpt-extension/test/core.test.js): eight cases covering card create/update, inspiration withdraw/restore/delete, blank task not auto-sent, delivery watermark, Chinese/English prompt content excluding withdrawn text, and manifest/resource self-checks.
+- [ChatGPT extension core tests](chatgpt-extension/test/core.test.js): ten cases covering card create/update, inspiration withdraw/restore/delete, blank task not auto-sent, delivery watermark, Chinese/English prompt content excluding withdrawn text, quoted answer context, desktop conversation-ID extraction, and manifest/resource self-checks.
+- [Desktop injector tests](chatgpt-desktop/test/inject.test.mjs): main-window selection with auxiliary-window exclusion, loopback restriction, CLI validation, injected bundle contents, target polling, and a mock CDP WebSocket covering `Page.addScriptToEvaluateOnNewDocument`, immediate evaluation, and floating-button verification. `start.ps1 -SelfTest` checks AUMID derivation, package scoring, and compilation of the COM activator type.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for event flow and state machines (Chinese). Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md); security reports follow [SECURITY.md](SECURITY.md).
 
@@ -146,6 +162,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for event flow and state machin
 - In the author’s environment (DSH Desktop 0.3.0-rc.5), the plugin was installed and enabled at runtime, the `inspiration_board` tool read and wrote cards successfully, and the three client slots `inspiration-board.controls`, `inspiration-update`, and `inspiration-board.panel` were inspected as `active`. A real inspiration was also sent through the UI and arrived as a step-boundary update in the AI context.
 - The attachment update was exercised in the real DSH Desktop window: a 360×180 PNG and a 90-byte UTF-8 text file were uploaded from the task-card panel; both attachment cards and the image thumbnail rendered, and the task update reached the AI context with image and file blocks. Saving the text attachment produced a byte-identical SHA-256. Deleting the test inspiration returned the timeline to zero. The composer attachment path is covered by automated tests and was not separately exercised as a live message.
 - **ChatGPT extension**: `core.js` card model/prompt generation/manifest resources are covered by Node tests; `content.js` passed syntax checks and code review. **The author’s environment cannot sign in to a live ChatGPT page, so DOM injection and automatic sending have not been verified end-to-end on live chatgpt.com.** Different ChatGPT versions, themes, languages, or redesigns may affect auto-send; use the panel’s copy/manual fallback on failure and report issues with reproduction details.
+- **ChatGPT desktop**: target selection, waiting, and CDP registration/evaluation are covered with a mock CDP service; AUMID discovery logic and compilation of the Windows COM activation type were exercised. **The authoring environment does not have the real ChatGPT Windows desktop app installed and signed in, so this adapter has not been exercised end-to-end in a live desktop window.** Desktop routes, DOM, or single-instance activation may change between versions; the copy/send-now fallback remains available.
 - Pixel-level appearance and every model’s adherence to prompt guidance are not covered by automated tests. After installing, send one real inspiration as described under “Verify the installation”.
 
 ## Known limitations
@@ -154,6 +171,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for event flow and state machin
 - **ChatGPT extension** is not same-turn injection: ChatGPT’s web app exposes no such public interface, so it continues after the current answer ends, and the update appears as a normal user message. Task-card fields are user-maintained (ChatGPT cannot call the extension’s tool to write fields back). Auto-send depends on DOM selectors and may break after a redesign. Chromium desktop only; manually loaded in developer mode; not on the Chrome Web Store.
 - **DSH attachment scope**: image formats and admission limits come from DSH’s own attachment support (by default PNG / JPEG / WebP / GIF, subject to per-image byte, pixel, and image-batch limits). Other files are stored byte-for-byte with no type whitelist. Each inspiration holds at most 20 attachments. To keep one model request bounded, a single task update carries at most the 16 most recent images and 48 files; all remaining active attachments stay in the task card and are listed by name. Attachment objects stay on this machine and DSH does not garbage-collect them automatically; withdrawing, deleting, or removing only drops the reference and stops delivery.
 - Inspiration input on the ChatGPT extension remains plain text only.
+- **ChatGPT desktop** support is Windows-first (PowerShell launcher + Node 22+). It does not modify the official app's files and does not guarantee automatic sending on every version or UI rollout; see the debugging-port security boundary above.
 - The DSH plugin is main-conversation only.
 
 ## Repository layout
@@ -177,6 +195,11 @@ inspiration-board/                 # GitHub repo root; also the DSH npm package 
 │  ├─ icons/
 │  ├─ test/core.test.js
 │  ├─ package.json
+│  └─ README.md
+├─ chatgpt-desktop/               # Windows desktop launcher + CDP injector for ChatGPT
+│  ├─ start.ps1 / start.cmd
+│  ├─ inject.mjs
+│  ├─ test/inject.test.mjs
 │  └─ README.md
 ├─ README.md / README.en.md
 ├─ CHANGELOG.md

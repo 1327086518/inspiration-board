@@ -11,6 +11,8 @@
 
   const Core = globalThis.InspirationBoardCore
   if (!Core) return
+  if (globalThis.__inspirationBoardContentLoaded) return
+  globalThis.__inspirationBoardContentLoaded = true
 
   const EN = String(navigator.language || 'zh').toLowerCase().startsWith('en')
   const STORE_PREFIX = 'inspiration-board:v1:'
@@ -39,6 +41,11 @@
     quickPlaceholder: 'Write a new idea while ChatGPT is still answering…',
     addInspiration: 'Record inspiration',
     quickHint: 'Enter records · Shift+Enter new line · recorded ideas are sent when the current answer ends',
+    selectionQuote: '✦ Quote as inspiration',
+    selectionQuoteTitle: 'Use the selected part of this answer as context for a new inspiration',
+    pendingQuoteLabel: 'Regarding this excerpt from the answer',
+    removeQuote: 'Remove excerpt',
+    timelineQuoteLabel: 'Answer excerpt',
     emptyTitle: 'No task card yet',
     emptyHint: 'Write your first inspiration above. It creates a task card, and after the current ChatGPT answer ends the update is sent automatically. You can also edit the task card fields below at any time.',
     untitled: 'Untitled task',
@@ -80,6 +87,7 @@
     sendUpdate: 'Send update now',
     sending: 'Sending…',
     footerHint: 'The task card belongs to this ChatGPT conversation and is stored in this browser. Changes are delivered as one visible follow-up message after the current answer ends (never by stopping generation).',
+    footerHintDesktop: 'The task card belongs to this ChatGPT conversation and is stored locally by this desktop app. Changes are delivered as one visible follow-up message after the current answer ends (never by stopping generation).',
     quickMustFinishEdit: 'Save or cancel the current edit before adding another change.',
     noticeCopied: 'Update prompt copied. Auto-send is paused; use “Send update now” if you still want the extension to send it.',
     noticeCopyFailed: 'Could not copy automatically. Select the composer text and copy it manually.',
@@ -125,6 +133,11 @@
     quickPlaceholder: 'ChatGPT 还在回答时，在这里写下突然想到的新要求…',
     addInspiration: '记录灵感',
     quickHint: 'Enter 记录 · Shift+Enter 换行 · 当前回答结束后自动把更新发给 ChatGPT',
+    selectionQuote: '✦ 引用为灵感',
+    selectionQuoteTitle: '把选中的回答片段作为下一条灵感的上下文',
+    pendingQuoteLabel: '针对这段回答',
+    removeQuote: '移除引用',
+    timelineQuoteLabel: '引用的回答片段',
     emptyTitle: '还没有任务卡',
     emptyHint: '在上方写下第一条灵感：会自动创建任务卡，并在当前 ChatGPT 回答结束后把更新发出去。也可以随时编辑下面的任务卡字段。',
     untitled: '未命名任务',
@@ -166,6 +179,7 @@
     sendUpdate: '立即发送更新',
     sending: '发送中…',
     footerHint: '任务卡只属于当前 ChatGPT 对话，保存在本浏览器里。修改会在当前回答结束后作为一条可见的后续消息整体发给 ChatGPT；不会中断正在生成的回答。',
+    footerHintDesktop: '任务卡只属于当前 ChatGPT 对话，保存在本桌面应用的本地存储中。修改会在当前回答结束后作为一条可见的后续消息整体发给 ChatGPT；不会中断正在生成的回答。',
     quickMustFinishEdit: '请先保存或取消当前编辑，再添加新的修改。',
     noticeCopied: '已复制更新提示，自动发送已暂停；如果仍想让扩展发送，可点“立即发送更新”。',
     noticeCopyFailed: '自动复制失败，请手动选择输入框中的文字复制。',
@@ -214,6 +228,7 @@
   let noticeTimer = null
   let panelOpen = false
   let newDraft = ''
+  let pendingQuote = ''
   let manualStop = false
   let copyHold = false
   let deliveryBlocked = false
@@ -236,6 +251,9 @@
   let sendBtn = null
   let fab = null
   let fabDot = null
+  let selectionQuoteButton = null
+  let selectionQuoteCandidate = ''
+  let pendingQuoteEl = null
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
   const collapse = text => String(text || '').replace(/\s+/gu, ' ').trim()
@@ -277,15 +295,33 @@
 
   // ---- storage and conversation identity -----------------------------------
   function storageKeyFor(key) { return STORE_PREFIX + key }
-  async function storageGet(key) {
+  function extensionStorageArea() {
     try {
-      const full = storageKeyFor(key)
-      const result = await chrome.storage.local.get(full)
-      return result && result[full] ? result[full] : null
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) return chrome.storage.local
+    } catch { /* the desktop page world has no chrome.storage */ }
+    return null
+  }
+  const STORAGE_LABEL = extensionStorageArea() ? 'extension' : 'desktop'
+  async function storageGet(key) {
+    const full = storageKeyFor(key)
+    try {
+      const area = extensionStorageArea()
+      if (area) {
+        const result = await area.get(full)
+        return result && result[full] ? result[full] : null
+      }
+      const raw = localStorage.getItem(full)
+      if (!raw) return null
+      try { return JSON.parse(raw) } catch { return null }
     } catch (error) { logWarn('storage get failed', error); return null }
   }
   async function storageSet(key, value) {
-    try { await chrome.storage.local.set({ [storageKeyFor(key)]: value }) } catch (error) { logWarn('storage set failed', error) }
+    const full = storageKeyFor(key)
+    try {
+      const area = extensionStorageArea()
+      if (area) await area.set({ [full]: value })
+      else localStorage.setItem(full, JSON.stringify(value))
+    } catch (error) { logWarn('storage set failed', error) }
   }
   let persistTimer = null
   function schedulePersist() {
@@ -311,13 +347,17 @@
         createdAt: Number(task.createdAt) || Date.now(),
         updatedAt: Number(task.updatedAt) || Date.now(),
         archivedAt: task.archivedAt === null || task.archivedAt === undefined ? null : Number(task.archivedAt) || Date.now(),
-        inspirations: Array.isArray(task.inspirations) ? task.inspirations.filter(item => item && typeof item.id === 'string' && typeof item.text === 'string').map(item => ({
-          id: item.id,
-          text: item.text,
-          createdAt: Number(item.createdAt) || Date.now(),
-          updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
-          status: item.status === 'withdrawn' ? 'withdrawn' : 'active',
-        })) : [],
+        inspirations: Array.isArray(task.inspirations) ? task.inspirations.filter(item => item && typeof item.id === 'string' && typeof item.text === 'string').map((item) => {
+          const quote = Core.cleanQuote(item.quote)
+          return {
+            id: item.id,
+            text: item.text,
+            ...(quote ? { quote } : {}),
+            createdAt: Number(item.createdAt) || Date.now(),
+            updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
+            status: item.status === 'withdrawn' ? 'withdrawn' : 'active',
+          }
+        }) : [],
       }))
       const activeTaskId = tasks.some(task => task.id === raw.activeTaskId) ? raw.activeTaskId : (tasks.find(task => task.archivedAt === null) || {}).id || null
       return {
@@ -334,8 +374,8 @@
     }
   }
   function conversationKey() {
-    const match = location.pathname.match(/\/c\/([A-Za-z0-9_-]+)/)
-    if (match) return 'c:' + match[1]
+    const matchedId = Core.conversationIdFromUrl(location.href)
+    if (matchedId) return 'c:' + matchedId
     let draftId = null
     try { draftId = sessionStorage.getItem(DRAFT_SESSION_KEY) } catch { /* ignore */ }
     if (!draftId) {
@@ -363,6 +403,7 @@
       boardLoaded = true
       editing = null
       newDraft = ''
+      pendingQuote = ''
       if (quickInput) quickInput.value = ''
       confirmDeleteId = null
       confirmNewTask = false
@@ -406,6 +447,49 @@
       }
     }
     return null
+  }
+  function selectionQuoteFromPage() {
+    try {
+      const selection = window.getSelection()
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) return ''
+      const range = selection.getRangeAt(0)
+      let node = range.commonAncestorContainer
+      if (node && node.nodeType !== 1) node = node.parentElement
+      if (!node || node.getRootNode() !== document) return ''
+      if (!node.closest('[data-message-author-role="assistant"]')) return ''
+      const quote = Core.cleanQuote(selection.toString())
+      return quote.length >= 2 ? quote : ''
+    } catch { return '' }
+  }
+  function hideSelectionQuote() {
+    selectionQuoteCandidate = ''
+    if (!selectionQuoteButton) return
+    selectionQuoteButton.hidden = true
+    selectionQuoteButton.style.left = ''
+    selectionQuoteButton.style.top = ''
+  }
+  let selectionQuoteTimer = null
+  function scheduleSelectionQuote() {
+    if (selectionQuoteTimer) clearTimeout(selectionQuoteTimer)
+    selectionQuoteTimer = setTimeout(() => {
+      selectionQuoteTimer = null
+      if (!selectionQuoteButton) return
+      const quote = selectionQuoteFromPage()
+      if (!quote) { hideSelectionQuote(); return }
+      selectionQuoteCandidate = quote
+      selectionQuoteButton.hidden = false
+      selectionQuoteButton.textContent = S.selectionQuote
+      let rect = null
+      try { rect = window.getSelection().getRangeAt(0).getBoundingClientRect() } catch { /* ignore */ }
+      const width = selectionQuoteButton.offsetWidth || 140
+      const height = selectionQuoteButton.offsetHeight || 30
+      const maxLeft = Math.max(8, window.innerWidth - width - 8)
+      const left = rect ? Math.min(Math.max(8, rect.left + Math.min(rect.width, 160) / 2 - width / 2), maxLeft) : maxLeft
+      let top = rect ? rect.bottom + 8 : 72
+      if (top + height > window.innerHeight - 8) top = rect ? Math.max(8, rect.top - height - 8) : 40
+      selectionQuoteButton.style.left = Math.round(left) + 'px'
+      selectionQuoteButton.style.top = Math.round(top) + 'px'
+    }, 30)
   }
   function getComposerText(composer) {
     const c = composer || findComposer()
@@ -673,10 +757,14 @@
     if (blockIfEditing()) return
     const text = String(newDraft || '').trim()
     if (!text) { showNotice('info', S.noticeEmptyInsp); if (quickInput) quickInput.focus(); return }
-    const ok = await commit({ op: 'inspire.add', text })
+    const payload = { op: 'inspire.add', text }
+    if (pendingQuote) payload.quote = pendingQuote
+    const ok = await commit(payload)
     if (ok) {
       newDraft = ''
+      pendingQuote = ''
       if (quickInput) { quickInput.value = ''; try { quickInput.focus() } catch { /* ignore */ } }
+      renderPendingQuote()
     }
   }
   function parseListDraft(raw) {
@@ -744,6 +832,22 @@
   }
 
   // ---- panel rendering -----------------------------------------------------
+  function renderPendingQuote() {
+    if (!pendingQuoteEl) return
+    clear(pendingQuoteEl)
+    if (!pendingQuote) { pendingQuoteEl.hidden = true; return }
+    pendingQuoteEl.hidden = false
+    pendingQuoteEl.append(
+      el('div', { class: 'ib-pending-quote-copy' },
+        el('div', { class: 'ib-pending-quote-label', text: S.pendingQuoteLabel }),
+        el('div', { class: 'ib-pending-quote-text', text: pendingQuote }),
+      ),
+      el('button', {
+        type: 'button', class: 'ib-pending-quote-remove', 'data-ib-action': 'clear-quote',
+        'aria-label': S.removeQuote, title: S.removeQuote, text: '×',
+      }),
+    )
+  }
   function renderNotice() {
     if (!noticeEl) return
     if (!notice) { noticeEl.hidden = true; noticeEl.textContent = ''; return }
@@ -829,6 +933,10 @@
         el('span', { class: 'ib-item-state' }, el('span', { class: 'ib-dot', 'aria-hidden': 'true' }), active ? S.active : S.withdrawn),
         el('span', { class: 'ib-item-time' }, fmtTime(item.createdAt) + (item.updatedAt > item.createdAt ? ' · ' + S.edited : '')),
       ),
+      item.quote ? el('div', { class: 'ib-item-quote' },
+        el('span', { class: 'ib-item-quote-label', text: S.timelineQuoteLabel }),
+        el('span', { class: 'ib-item-quote-text', text: item.quote }),
+      ) : null,
       el('div', { class: 'ib-item-text' }, item.text),
       el('div', { class: 'ib-item-actions' }, actions),
     )
@@ -946,6 +1054,7 @@
   }
   function renderAll() {
     renderBody()
+    renderPendingQuote()
     renderNotice()
     updateStatus()
   }
@@ -957,6 +1066,18 @@
     if (action === 'close') { closePanel(); return }
     if (action === 'dismiss') { showNotice(null); return }
     if (action === 'add') { void submitNewInspiration(); return }
+    if (action === 'quote-selection') {
+      const quote = selectionQuoteCandidate
+      hideSelectionQuote()
+      if (quote) { pendingQuote = quote; openPanel() }
+      return
+    }
+    if (action === 'clear-quote') {
+      pendingQuote = ''
+      renderPendingQuote()
+      if (quickInput) { try { quickInput.focus() } catch { /* ignore */ } }
+      return
+    }
     if (action === 'edit-field') { startFieldEdit(target.getAttribute('data-field')); return }
     if (action === 'cancel-field' || action === 'cancel-insp') { cancelEdit(); return }
     if (action === 'save-field') { void saveFieldEdit(); return }
@@ -1090,6 +1211,7 @@
     statusEl = el('span', { class: 'ib-status is-idle', role: 'status', 'aria-live': 'polite', text: S.statusIdle })
     quickInput = el('textarea', { class: 'ib-quick-input', rows: '2', placeholder: S.quickPlaceholder, 'aria-label': S.quickPlaceholder })
     quickInput.value = newDraft
+    pendingQuoteEl = el('div', { class: 'ib-pending-quote', hidden: true })
     noticeEl = el('div', { class: 'ib-notice', role: 'status', hidden: true })
     bodyEl = el('div', { class: 'ib-body' })
     deliveryTextEl = el('div', { class: 'ib-delivery-text is-idle', text: S.statusIdle })
@@ -1111,6 +1233,7 @@
       ),
       el('div', { class: 'ib-quick' },
         quickInput,
+        pendingQuoteEl,
         el('div', { class: 'ib-quick-row' },
           el('div', { class: 'ib-quick-hint', text: S.quickHint }),
           el('button', { type: 'button', class: 'ib-btn is-primary ib-quick-btn', 'data-ib-action': 'add' }, S.addInspiration),
@@ -1121,10 +1244,16 @@
       el('footer', { class: 'ib-footer' },
         el('div', { class: 'ib-delivery' }, deliveryTextEl),
         el('div', { class: 'ib-delivery-actions' }, copyBtn, sendBtn),
-        el('div', { class: 'ib-foot-hint', text: S.footerHint }),
+        el('div', { class: 'ib-foot-hint', text: STORAGE_LABEL === 'desktop' ? S.footerHintDesktop : S.footerHint }),
       ),
     )
-    shadow.append(fab, panel)
+    selectionQuoteButton = el('button', {
+      type: 'button', class: 'ib-selection-action', hidden: true,
+      'data-ib-action': 'quote-selection', title: S.selectionQuoteTitle,
+      'aria-label': S.selectionQuoteTitle, text: S.selectionQuote,
+    })
+    renderPendingQuote()
+    shadow.append(fab, panel, selectionQuoteButton)
     wireShadow()
     document.documentElement.appendChild(host)
     themeNow = isDarkTheme() ? 'dark' : 'light'
@@ -1187,6 +1316,15 @@
     } catch { /* ignore */ }
   }, true)
 
+  // Select text in an assistant answer to quote it as context for a new
+  // inspiration. The action lives in our shadow root, so ChatGPT styles and
+  // page scripts never see it.
+  document.addEventListener('mouseup', () => { scheduleSelectionQuote() }, true)
+  document.addEventListener('keyup', (event) => {
+    if (event.shiftKey || event.key === 'Shift' || String(event.key || '').startsWith('Arrow')) scheduleSelectionQuote()
+  }, true)
+  window.addEventListener('scroll', hideSelectionQuote, true)
+
   // ---- styles (inside the shadow root; isolated from ChatGPT CSS) ----------
   const CSS = `
 :host{all:initial;position:fixed;right:20px;bottom:104px;width:0;height:0;z-index:2147483000;pointer-events:none;color-scheme:light;font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;--ib-bg:#ffffff;--ib-surface:#f7f8fa;--ib-surface-2:#eef1f4;--ib-text:#1f2328;--ib-muted:#5f6b7a;--ib-border:#d8dee6;--ib-border-strong:#b9c3cf;--ib-accent:#0f8f74;--ib-accent-2:#0a6f5a;--ib-on-accent:#ffffff;--ib-accent-soft:#e7f6f1;--ib-warn:#a15c07;--ib-warn-soft:#fff5e5;--ib-error:#b42318;--ib-error-soft:#fef1ef;--ib-ok:#18794e;--ib-shadow:0 18px 50px rgba(16,24,40,.22),0 2px 8px rgba(16,24,40,.1)}
@@ -1203,6 +1341,9 @@ button{appearance:none}
 .ib-fab-dot.is-error{background:var(--ib-error)}
 .ib-fab-dot.is-busy{background:var(--ib-accent)}
 .ib-fab-dot[hidden]{display:none}
+.ib-selection-action{pointer-events:auto;position:fixed;z-index:2147483001;display:inline-flex;align-items:center;height:30px;padding:0 11px;border:none;border-radius:999px;background:var(--ib-accent);color:var(--ib-on-accent);font-size:12px;font-weight:650;line-height:16px;white-space:nowrap;cursor:pointer;box-shadow:var(--ib-shadow)}
+.ib-selection-action:hover{background:var(--ib-accent-2)}
+.ib-selection-action[hidden]{display:none}
 .ib-panel{pointer-events:auto;position:absolute;right:0;bottom:50px;width:392px;max-width:calc(100vw - 24px);max-height:min(72vh,640px);display:flex;flex-direction:column;background:var(--ib-bg);color:var(--ib-text);border:1px solid var(--ib-border);border-radius:16px;box-shadow:var(--ib-shadow);overflow:hidden;font-size:13px;line-height:19px;text-align:left}
 .ib-panel[hidden]{display:none}
 .ib-header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 13px 11px;border-bottom:1px solid var(--ib-border);flex:none}
@@ -1223,6 +1364,13 @@ button{appearance:none}
 .ib-quick-input{display:block;width:100%;min-height:60px;max-height:160px;resize:vertical;padding:8px 10px;border:1px solid var(--ib-border-strong);border-radius:10px;background:var(--ib-bg);color:var(--ib-text);font-size:13px;line-height:19px;outline:none}
 .ib-quick-input::placeholder,.ib-textarea::placeholder{color:var(--ib-muted);opacity:.78}
 .ib-quick-input:focus,.ib-textarea:focus{border-color:var(--ib-accent);box-shadow:0 0 0 2px var(--ib-accent-soft)}
+.ib-pending-quote{display:flex;align-items:flex-start;gap:7px;padding:6px 8px;border-left:2px solid var(--ib-accent);border-radius:0 8px 8px 0;background:var(--ib-bg);flex:none}
+.ib-pending-quote[hidden]{display:none}
+.ib-pending-quote-copy{min-width:0;flex:1}
+.ib-pending-quote-label{font-size:10px;line-height:14px;font-weight:650;color:var(--ib-accent)}
+.ib-pending-quote-text{font-size:11.5px;line-height:17px;color:var(--ib-text);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ib-pending-quote-remove{width:22px;height:22px;display:grid;place-items:center;border:none;border-radius:6px;background:transparent;color:var(--ib-muted);font-size:16px;line-height:1;cursor:pointer;flex:none}
+.ib-pending-quote-remove:hover{background:var(--ib-surface-2);color:var(--ib-text)}
 .ib-quick-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .ib-quick-hint{font-size:10.5px;line-height:15px;color:var(--ib-muted);min-width:0}
 .ib-btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;border:1px solid var(--ib-border-strong);border-radius:8px;background:var(--ib-bg);color:var(--ib-text);font-size:12px;font-weight:600;line-height:16px;white-space:nowrap;cursor:pointer;flex:none}
@@ -1262,6 +1410,9 @@ button{appearance:none}
 .ib-item.is-withdrawn .ib-item-state{color:var(--ib-muted)}
 .ib-item.is-withdrawn .ib-dot{background:var(--ib-muted)}
 .ib-item-time{font-size:10.5px;line-height:15px;color:var(--ib-muted);white-space:nowrap}
+.ib-item-quote{display:flex;flex-direction:column;gap:1px;padding:5px 8px;border-left:2px solid var(--ib-accent);border-radius:0 6px 6px 0;background:var(--ib-bg);color:var(--ib-muted)}
+.ib-item-quote-label{font-size:10px;line-height:14px;font-weight:650;color:var(--ib-accent)}
+.ib-item-quote-text{font-size:11.5px;line-height:17px;white-space:pre-wrap;overflow-wrap:anywhere}
 .ib-item-text{font-size:13px;line-height:19px;white-space:pre-wrap;overflow-wrap:anywhere}
 .ib-item-actions{display:flex;align-items:center;flex-wrap:wrap;gap:2px 10px}
 .ib-link{display:inline-flex;align-items:center;border:none;background:transparent;color:var(--ib-muted);padding:1px 2px;font-size:11.5px;font-weight:600;line-height:17px;cursor:pointer;white-space:nowrap}

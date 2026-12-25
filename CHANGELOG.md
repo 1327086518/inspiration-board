@@ -20,6 +20,16 @@ All notable changes to this project are documented here. The format follows
 - Attachment cards in the timeline, bilingual labels, error feedback for failed uploads/downloads,
   and authenticated, session-scoped streaming preview/download endpoints with `nosniff` and safe
   `Content-Disposition` handling.
+- ChatGPT desktop support for Windows: `chatgpt-desktop/start.ps1` / `start.cmd` discover the
+  installed ChatGPT or Codex MSIX package (or accept a classic executable), launch it with a
+  loopback-only remote debugging port, and call `inject.mjs`. The injector reuses the browser
+  extension's `core.js` and `content.js` over CDP, registers injection for future documents, and
+  verifies that the inspiration overlay mounted in the main window.
+- Quote-to-inspiration for the ChatGPT extension and desktop adapter: select text inside an
+  assistant answer, click **✦ Quote as inspiration**, and the selected excerpt is attached to the
+  next inspiration. The timeline shows the excerpt, and follow-up prompts carry both the quoted
+  fragment and the requested change, so feedback is anchored without copy-pasting or re-explaining
+  which paragraph is meant.
 
 ### Changed
 
@@ -29,6 +39,12 @@ All notable changes to this project are documented here. The format follows
   the session log.
 - English and Chinese documentation now distinguish DSH attachment support from the ChatGPT
   extension, which remains plain text only.
+- `chatgpt-extension/content.js` now guards against duplicate injection, falls back from
+  `chrome.storage.local` to page-local storage in the desktop page world, shows desktop-accurate
+  storage copy, and recognizes conversation IDs in desktop path and `initialRoute` forms such as
+  `/c/<id>`, `/conversations/<id>`, and `conversationId` / `chatId` / `threadId`.
+- The ChatGPT task model accepts an optional sanitized `quote` on each inspiration; quotes survive
+  edit/withdraw/restore and are omitted from follow-up prompts while their inspiration is inactive.
 
 ### Tests
 
@@ -37,6 +53,10 @@ All notable changes to this project are documented here. The format follows
   preview/download routes (including missing objects and cross-session denial).
 - Client smoke tests cover composer attachments, panel uploads, attachment-only submission, the
   two-step removal confirmation, the over-limit delivery notice, and attachment card rendering.
+- Desktop injector tests cover main-window target ranking, auxiliary-window exclusion, loopback
+  WebSocket restriction, CLI validation, bundle contents, target polling, and a mock CDP protocol
+  exchange for script registration, immediate evaluation, and overlay verification. PowerShell
+  helper tests cover AUMID derivation, package scoring, and COM activator compilation.
 
 ## [1.0.0] - 2026-12-25
 

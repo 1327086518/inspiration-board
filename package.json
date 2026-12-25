@@ -24,8 +24,8 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "check": "node --check index.js && node --check client.js && node --check chatgpt-extension/core.js && node --check chatgpt-extension/content.js",
-    "test": "node test/host-integration.test.mjs && node test/client-smoke.test.mjs && node --test chatgpt-extension/test/core.test.js",
+    "check": "node --check index.js && node --check client.js && node --check chatgpt-extension/core.js && node --check chatgpt-extension/content.js && node --check chatgpt-desktop/inject.mjs",
+    "test": "node test/host-integration.test.mjs && node test/client-smoke.test.mjs && node --test chatgpt-extension/test/core.test.js chatgpt-desktop/test/inject.test.mjs",
     "prepack": "npm run check && npm test"
   },
   "exports": {
