@@ -111,7 +111,7 @@ npm pack         # 生成安装包，prepack 会自动跑 check 与 test
 
 ## 验证范围
 
-- 仓库内置的 Node 测试是自包含的，可用 `npm test` 在本地或 CI 重复运行；当前 CI 配置覆盖 Node 20 与 22。
+- 仓库内置的 Node 测试是自包含的，可用 `npm test` 在本地或任意 CI 中重复运行（Node 20+）。
 - 在作者环境（DSH Desktop 0.3.0-rc.5）中，已确认插件在运行态安装启用、`inspiration_board` 工具可读写，并确认 `inspiration-board.controls`、`inspiration-update`、`inspiration-board.panel` 三个 Client 插槽均处于 `active`。
 - 真实窗口中的像素级外观、鼠标点击全链路与不同模型的提示遵循情况未包含在自动测试中，建议安装后按“验证安装”实际发送一条灵感确认；如遇浏览器/客户端兼容问题请附 DSH 版本与复现步骤提 Issue。
 
@@ -136,7 +136,6 @@ dsh-inspiration-board/
 ├─ test/
 │  ├─ host-integration.test.mjs
 │  └─ client-smoke.test.mjs
-├─ .github/workflows/ci.yml
 ├─ CHANGELOG.md
 ├─ CONTRIBUTING.md
 ├─ SECURITY.md

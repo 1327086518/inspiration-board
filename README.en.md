@@ -111,7 +111,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for event flow, state machine, 
 
 ## Verification scope
 
-- The self-contained Node tests can be repeated locally or in CI (`npm test`); CI targets Node 20 and 22.
+- The self-contained Node tests can be repeated locally or in any CI (`npm test`, Node 20+).
 - In the author's environment (DSH Desktop 0.3.0-rc.5), the plugin was installed and enabled at runtime, the `inspiration_board` tool read and wrote cards successfully, and the three client slots `inspiration-board.controls`, `inspiration-update`, and `inspiration-board.panel` were inspected as `active`.
 - Pixel-level appearance, a full automated mouse-click pass in the real window, and every model's adherence to prompt guidance are not covered by automated tests. After installing, send one real inspiration as described under “Verify the installation”; report compatibility issues with DSH version and reproduction steps.
 
