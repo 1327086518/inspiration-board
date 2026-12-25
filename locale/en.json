@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Inspiration Board",
+    "description": "Steer the task while the AI keeps thinking. Turn on Inspire beside the composer: the same input box temporarily enters inspiration mode, where Enter writes a sudden new requirement into this conversation's task card and inspiration timeline without sending a normal message or stopping the AI's current output. The AI receives the latest card at its next model step and quietly adjusts its plan. Click the lightweight Task updated marker in Chat to open a floating panel for viewing and editing goal, constraints, acceptance criteria, forbidden scope, and priorities, or for editing, withdrawing, restoring, and deleting inspirations. The Task card button beside the composer opens the same panel. Normal messages are classified by the AI as a new task or a continuation; the previous card is archived. Task cards are persisted in DSH session history and belong to this conversation only. Requires tool calling on the main Agent; subagent conversations do not use task cards."
+  }
+}

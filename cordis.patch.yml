@@ -1,0 +1,4 @@
+- insert:
+    - id: inspiration-board
+      name: dsh-inspiration-board
+      config: {}
