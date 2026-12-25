@@ -1,0 +1,13 @@
+{
+  "name": "inspiration-board-chatgpt-extension",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Unpacked Chrome/Edge extension: record inspirations while ChatGPT is answering and continue with an updated task card after the current response ends.",
+  "type": "commonjs",
+  "scripts": {
+    "check": "node --check core.js && node --check content.js",
+    "test": "node --test"
+  },
+  "license": "MIT",
+  "author": "听雨"
+}

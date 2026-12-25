@@ -114,6 +114,56 @@ Chat 流中隐藏，因此主对话只出现任务标记。
   保存时传 `taskId` + `expectedRev`，若 AI 在此期间更新或换卡则被 Host 拒绝并
   保留草稿。有未保存修改时阻止关闭面板。
 
+## ChatGPT 浏览器扩展（`chatgpt-extension/`）
+
+ChatGPT 网页版没有向正在生成的同一轮回答注入指令的公开接口，因此这里把
+“步间生效”降级为“轮末自动接续”，其余任务卡模型与 DSH 端保持一致。
+
+### 1. 纯模型 `core.js`
+
+与 Host 类似但不依赖会话日志：每个 ChatGPT 对话一份任务卡
+`{ rev, deliveredRev, activeTaskId, tasks, idSeq }`。任何被接受的灵感/字段
+操作使 `rev + 1`；`markDelivered(board, rev)` 把已实际提交给 ChatGPT 的修订
+写入 `deliveredRev`。`isPending(board)` 还需要当前任务卡有可投递内容
+（非空标题/目标/列表字段/生效灵感），所以“新任务”产生的空白卡片不会
+被自动发出去。`buildUpdatePrompt(board, lang)` 生成中文或英文的“任务更新”
+用户消息，只包含仍生效的灵感；撤回/删除的条目不出现。
+
+### 2. 内容脚本 `content.js`
+
+- **隔离 UI**：在 `document.documentElement` 上挂一个宿主元素与 Shadow DOM；
+  样式只存在 Shadow Root 内，不受 ChatGPT 页面 CSS 影响。右下角悬浮按钮打开
+  面板；面板包含顶部灵感快速输入、任务标题/新任务、时间线、六个任务卡字段、
+  归档历史，以及底部的状态与兜底按钮。
+- **对话身份**：从 `location.pathname` 的 `/c/<id>` 提取对话键；未生成 `/c/`
+  的新对话用 `sessionStorage` 中的草稿 ID。发送后跳转到 `/c/` 时把草稿任务卡
+  迁移到新键；所有读写走 `chrome.storage.local`。
+- **记录优先**：新增/编辑/撤回/恢复/删除灵感或保存任务卡字段直接改写本地
+  任务卡并标为待发送。连续修改在发送前合并为最新任务卡的一条提示。
+- **ChatGPT 适配**：`findComposer()` 依次尝试 `#prompt-textarea`、ProseMirror
+  `contenteditable` 与表单文本域；`detectStreaming()` 检查可见的
+  `button[data-testid="stop-button"]`、停止生成类 aria-label、以及
+  `[data-streaming="true"]` / `.result-streaming`。发送按钮优先找
+  `button[data-testid="send-button"]`，并退回表单提交按钮或回车键事件。
+- **自动发送状态机**：
+  `isPending && !streaming && 距上次流式活动 > IDLE_GRACE_MS && 距修改 > 480ms && 输入框为空 && 未手动停止 && 未被复制/失败暂停`
+  才尝试发送。先写入提示并验证输入框文本已更新，再等发送按钮可用并点击；
+  提交后以“输入框清空或检测到开始流式输出”作为成功证据，随后
+  `markDelivered(revAtBuild)`。任何一步失败都置 `deliveryBlocked` 并保留待发送
+  内容，不会丢失修改。
+- **保护用户草稿与停止意图**：ChatGPT 输入框有内容时绝不覆盖；点击其停止
+  按钮会被捕获并置 `manualStop`，回答结束后不自动续发；“立即发送更新”也只
+  在输入框为空且不在流式输出时发送。新的一次流式回答开始会清除
+  `manualStop`。
+- **兜底**：`复制更新提示` 写入剪贴板并暂停自动发送；`立即发送更新` 是显式
+  重试。两者保证 DOM 选择器失效时用户仍可手动完成任务更新。
+
+### 3. 明确未覆盖的验证
+
+自动发送依赖真实 chatgpt.com 的 DOM 与交互；作者环境没有登录后的 ChatGPT
+页面，因此该部分只经过语法检查、状态机/模型单元测试与代码审查，没有实时
+端到端验证。遇到改版失败时扩展会保留内容并提示使用复制/手动发送。
+
 ## 测试
 
 `test/host-integration.test.mjs` 用最小化的 Cordis/Agent/Inbox mock 验证状态
@@ -123,3 +173,6 @@ Chat 流中隐藏，因此主对话只出现任务标记。
 `test/client-smoke.test.mjs` 用最小 React 代替物验证 Conversation Definition
 匹配、标记渲染、灵感模式入口与退出、附件提示、面板加载/空/错误状态以及
 送达/已应用状态文案。
+
+`chatgpt-extension/test/core.test.js` 验证纯任务卡模型、撤回/删除条目不进入
+提示、空白新任务不自动发送、送达水位、多语言提示和扩展清单/图标资源。

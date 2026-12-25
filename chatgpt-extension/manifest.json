@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Inspiration Board for ChatGPT",
+  "version": "1.0.0",
+  "description": "Record inspirations while ChatGPT is answering, update a task card, and auto-continue the task after the current response ends.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*"
+      ],
+      "js": [
+        "core.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Inspiration Board: use the ✦ Inspire button at the bottom-right of the ChatGPT page",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  }
+}

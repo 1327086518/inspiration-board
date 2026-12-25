@@ -23,3 +23,14 @@ All notable changes to this project are documented here. The format follows
 - Rich-draft-preserving inspiration-mode exit, dirty-close guard, modal focus management, and
   light/dark theme-token styling.
 - Local automated tests for Host lifecycle behavior and Client render logic.
+- ChatGPT browser extension (Manifest V3, Chromium): floating Inspire panel on `chatgpt.com`,
+  structured task card and inspiration timeline stored per conversation in `chrome.storage.local`,
+  recording while ChatGPT answers, automatic follow-up after the current answer ends, manual-stop
+  pause, composer-draft protection, copy-prompt / send-now fallbacks, and Chinese/English update prompts.
+- ChatGPT extension core tests (card operations, delivery watermark, prompts, manifest/resources).
+
+### Verification notes
+
+- DSH Host/Client and ChatGPT extension core tests run through `npm test`.
+- ChatGPT DOM injection/auto-send was not exercised against live chatgpt.com in the authoring
+  environment; the extension documents this limit and provides copy/manual fallbacks.

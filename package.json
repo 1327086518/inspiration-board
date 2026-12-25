@@ -5,6 +5,14 @@
   "description": "AI 边想，你边改任务方向：在对话进行中实时更新任务卡与灵感时间线，不打断 AI 当前输出。",
   "license": "MIT",
   "author": "听雨",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/1327086518/inspiration-board.git"
+  },
+  "homepage": "https://github.com/1327086518/inspiration-board#readme",
+  "bugs": {
+    "url": "https://github.com/1327086518/inspiration-board/issues"
+  },
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -16,8 +24,8 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "check": "node --check index.js && node --check client.js",
-    "test": "node test/host-integration.test.mjs && node test/client-smoke.test.mjs",
+    "check": "node --check index.js && node --check client.js && node --check chatgpt-extension/core.js && node --check chatgpt-extension/content.js",
+    "test": "node test/host-integration.test.mjs && node test/client-smoke.test.mjs && node --test chatgpt-extension/test/core.test.js",
     "prepack": "npm run check && npm test"
   },
   "exports": {
