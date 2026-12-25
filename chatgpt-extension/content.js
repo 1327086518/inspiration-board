@@ -32,6 +32,7 @@
     statusPendingDraft: 'Composer has a draft · auto-send waits',
     statusPendingCopy: 'Prompt copied · auto-send paused',
     statusPendingBlocked: 'Auto-send did not complete · copy or send manually',
+    statusPendingEditing: 'Editing · sends after save',
     statusPendingReady: 'Update ready to send…',
     statusSending: 'Sending update…',
     statusSynced: 'Synced',
@@ -117,6 +118,7 @@
     statusPendingDraft: '输入框有草稿 · 暂不自动发送',
     statusPendingCopy: '已复制更新提示 · 自动发送已暂停',
     statusPendingBlocked: '自动发送未完成 · 可复制或手动发送',
+    statusPendingEditing: '编辑中 · 保存后发送',
     statusPendingReady: '准备发送更新…',
     statusSending: '正在发送更新…',
     statusSynced: '已同步',
@@ -343,7 +345,7 @@
     return 'draft:' + draftId
   }
   async function syncConversation(force) {
-    if (syncing) return
+    if (syncing || sending) return
     const key = conversationKey()
     if (!force && key === currentKey && boardLoaded) return
     syncing = true
@@ -508,7 +510,11 @@
     return verified()
   }
   async function deliverUpdate(explicit) {
-    if (sending || !boardLoaded) return false
+    if (sending || syncing || !boardLoaded) return false
+    if (editing) {
+      if (explicit) showNotice('info', S.noticeFinishEdit)
+      return false
+    }
     if (!Core.isPending(board)) {
       updateStatus()
       return false
@@ -572,8 +578,12 @@
         if (getComposerText().length === 0 || detectStreaming()) { verified = true; break }
       }
       if (!verified) throw new Error('submission not confirmed')
-      const sameConversation = currentKey === keyAtStart
-        || (!!keyAtStart && keyAtStart.startsWith('draft:') && !!currentKey && currentKey.startsWith('c:'))
+      // Conversation switching is deferred while `sending` is true, so board
+      // still belongs to keyAtStart here. Only the draft → /c/ transition
+      // caused by sending the first message is the same logical conversation.
+      const pathKeyNow = conversationKey()
+      const sameConversation = pathKeyNow === keyAtStart
+        || (!!keyAtStart && keyAtStart.startsWith('draft:') && pathKeyNow.startsWith('c:'))
       if (!sameConversation) return false
       board = Core.markDelivered(board, revAtBuild)
       lastBoardChangeAt = Date.now()
@@ -912,10 +922,11 @@
       else if (manualStop) { label = S.statusPendingStop; tone = 'warn' }
       else if (streamingNow) { label = S.statusPendingStreaming; tone = 'warn' }
       else if (composerHasDraft) { label = S.statusPendingDraft; tone = 'warn' }
+      else if (editing) { label = S.statusPendingEditing; tone = 'warn' }
       else { label = S.statusPendingReady; tone = 'warn' }
     } else if (board && board.rev > 0) { label = S.statusSynced; tone = 'ok' }
     else { label = S.statusIdle; tone = 'idle' }
-    const sig = [label, tone, pending, sending, !!task, streamingNow, boardLoaded].join('|')
+    const sig = [label, tone, pending, sending, !!task, streamingNow, boardLoaded, editing ? 1 : 0].join('|')
     if (sig === lastStatusSignature) return
     lastStatusSignature = sig
     statusEl.textContent = label
@@ -1130,7 +1141,7 @@
       }
       const theme = isDarkTheme() ? 'dark' : 'light'
       if (theme !== themeNow) { themeNow = theme; host.setAttribute('data-theme', theme) }
-      await syncConversation(false)
+      if (!sending) await syncConversation(false)
       if (!boardLoaded || syncing) return
       const now = Date.now()
       const streaming = detectStreaming()
