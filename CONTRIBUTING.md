@@ -6,7 +6,7 @@ ChatGPT 浏览器扩展），欢迎提交 Issue 和 Pull Request。
 ## 开发
 
 环境要求：Node.js 20 或更高版本；如果要手工验证界面，需要可运行插件的
-DeepSeek Harness 0.3.0-rc.5 或兼容版本，以及 Chromium 桌面浏览器用于
+DeepSeek Harness 0.4.0-rc.1 或兼容版本，以及 Chromium 桌面浏览器用于
 ChatGPT 扩展。
 
 ```sh

@@ -9,7 +9,7 @@
 
 | 组件 | 运行环境 | 更新方式 | 目录 |
 |---|---|---|---|
-| **DSH Desktop 插件** | DeepSeek Harness 桌面端 0.3.0-rc.5（主对话） | **步间生效**：运行中下一步注入、轮末 steering 续接、空闲唤醒；不终止当前生成 | 仓库根目录（`index.js` / `client.js`） |
+| **DSH Desktop 插件** | DeepSeek Harness 桌面端 0.4.0-rc.1（主对话） | **步间生效**：运行中下一步注入、轮末 steering 续接、空闲唤醒；不终止当前生成 | 仓库根目录（`index.js` / `client.js`） |
 | **ChatGPT 浏览器扩展** | Chrome / Edge 等 Chromium 浏览器，`chatgpt.com` | **轮末自动接续**：回答期间只记录任务卡，回答结束后自动发送更新消息；不终止当前生成 | [`chatgpt-extension/`](chatgpt-extension/README.md) |
 | **ChatGPT 桌面版启动器（Windows）** | 官方 ChatGPT / Codex 桌面应用 | 通过本机 CDP 注入同一套悬浮面板与轮末自动接续逻辑；不修改应用安装文件 | [`chatgpt-desktop/`](chatgpt-desktop/README.md) |
 
@@ -32,7 +32,7 @@
 ### 环境要求
 
 - Node.js 20+（仅运行测试或自行打包时需要）。
-- **组件 A（DSH）**：DSH Desktop `0.3.0-rc.5`（已测试）或 `engines.dsh` 范围内兼容版本；主对话需使用支持工具调用的 Agent。
+- **组件 A（DSH）**：DSH Desktop `0.4.0-rc.1`（已测试）或 `engines.dsh`（`^0.4.0-rc.1`）范围内兼容版本；主对话需使用支持工具调用的 Agent。
 - **组件 B（ChatGPT）**：Chrome / Edge 等 Chromium 桌面浏览器；可访问 `https://chatgpt.com`。
 
 ### 组件 A：安装 DSH Desktop 插件
@@ -60,7 +60,7 @@ npm test
 npm pack
 ```
 
-生成 `dsh-inspiration-board-1.0.0.tgz`（`prepack` 会先跑语法检查和全部测试）；解压后选择 `package/` 目录安装。
+生成 `dsh-inspiration-board-1.0.1.tgz`（`prepack` 会先跑语法检查和全部测试）；解压后选择 `package/` 目录安装。
 
 ### 组件 B：安装 ChatGPT 浏览器扩展
 
@@ -159,6 +159,7 @@ npm pack         # 生成 DSH 插件安装包（prepack 自动跑 check 与 test
 
 - 仓库内置 Node 测试自包含，可用 `npm test` 在本地或任意 CI 重复运行（Node 20+）。
 - 在作者环境（DSH Desktop 0.3.0-rc.5）中，已确认插件在运行态安装启用、`inspiration_board` 工具可读写，`inspiration-board.controls`、`inspiration-update`、`inspiration-board.panel` 三个 Client 插槽均处于 `active`；并且实际通过界面发送过一条实时灵感，成功作为步间更新进入 AI 上下文。
+- 在 DSH Desktop 0.4.0-rc.1 中已确认插件运行态启用、`inspiration_board` 工具可调用，`inspiration-board.controls`、`inspiration-update`、`inspiration-board.panel` 三个 Client 插槽均处于 `active`；界面实时投递沿用同一组扩展点，未另发实时灵感做端到端复测。
 - 附件更新在 DSH Desktop 实际窗口验证：从任务卡面板上传一张 360×180 PNG 和一份 90 字节 UTF-8 文本，两个附件卡片与图片缩略图正常渲染，任务更新实际进入 AI 上下文并携带图片与文件块；点击文本文件另存后 SHA-256 与原文件一致；删除测试灵感后时间线恢复为 0。灵感模式的输入框附件路径由自动化测试覆盖，未另发一条实时消息验证。
 - **ChatGPT 扩展**：`core.js` 任务卡模型/提示生成/清单资源经过 Node 自动测试，`content.js` 经过语法检查与逻辑审查；**作者环境无法登录真实 ChatGPT 页面，DOM 注入/自动发送未在实时 chatgpt.com 上端到端验证**。不同 ChatGPT 版本、主题、语言或改版可能影响自动发送；失败时请用面板的复制/手动发送兜底，并欢迎附复现步骤提 Issue。
 - **ChatGPT 桌面版**：注入器的目标选择、等待、CDP 注册/执行由模拟 CDP 测试覆盖；Windows 启动器的包名发现与 COM 激活类型编译已实测。**当前制作环境未安装并登录真实的 ChatGPT Windows 桌面版，因此未在真实桌面窗口中完成端到端验证**；窗口路由、DOM 或单实例启动方式随桌面版版本变化时可能需要适配，失败时仍可用复制/手动发送兜底。
@@ -166,7 +167,7 @@ npm pack         # 生成 DSH 插件安装包（prepack 自动跑 check 与 test
 
 ## 已知限制
 
-- **DSH 插件**依赖 DSH 0.3.0-rc.5 暴露的扩展点（`slots`、`uiConversation.events`、`ctx.commands`、`ctx.sessionData`、`agent.inject/steer/turn-stopping` 等）；DSH 升级后如接口变化可能需要适配。任务切换与任务卡自动维护依赖模型遵循工具提示；状态里的“已送达 / 已应用”区分了这两步。
+- **DSH 插件**依赖 DSH 0.4.0-rc.1 暴露的扩展点（`slots`、`uiConversation.events`、`ctx.commands`、`ctx.sessionData`、`agent.inject/steer/turn-stopping` 等）；DSH 升级后如接口变化可能需要适配。任务切换与任务卡自动维护依赖模型遵循工具提示；状态里的“已送达 / 已应用”区分了这两步。
 - **ChatGPT 扩展**不是同轮中途注入：ChatGPT 网页版不提供该公开接口，所以采用轮末自动接续，且更新会以普通用户消息出现在对话中；任务卡字段由用户维护（ChatGPT 无法调用扩展工具回写字段）；自动发送依赖 DOM 选择器，可能因网页改版失效；仅支持 Chromium 桌面浏览器，需开发者模式手动加载，未上架 Chrome Web Store。
 - **DSH 附件范围**：图片格式与准入限制沿用 DSH 自带附件能力（默认 PNG / JPEG / WebP / GIF，受单张大小、像素与每批图片限制）；其他文件按原字节保存，没有类型白名单。每条灵感最多 20 个附件；为保证单次模型请求可控，一条任务更新最多携带最近 16 张图片与前 48 个文件，其余有效附件仍保留在任务卡中并按名称列出。附件对象保存在本机，DSH 不会自动清理；撤回、删除或移除只解除引用并停止投递。
 - ChatGPT 扩展端的灵感记录仍仅支持纯文字。

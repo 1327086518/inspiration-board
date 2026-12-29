@@ -1,6 +1,6 @@
 {
   "name": "dsh-inspiration-board",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "AI 边想，你边改任务方向：在对话进行中实时更新任务卡与灵感时间线，不打断 AI 当前输出。",
   "license": "MIT",
@@ -47,7 +47,7 @@
     "docs"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.5",
+    "dsh": "^0.4.0-rc.1",
     "node": ">=20"
   },
   "dsh": {

@@ -9,7 +9,7 @@ Inspiration Board is an open-source project that turns a new idea — had while 
 
 | Component | Runs on | How updates take effect | Location |
 |---|---|---|---|
-| **DSH Desktop plugin** | DeepSeek Harness desktop 0.3.0-rc.5 (main conversations) | **Step-boundary delivery**: inject for the next step while running, steering at turn-stopping, idle wake-up; never stops the current generation | Repository root (`index.js`, `client.js`) |
+| **DSH Desktop plugin** | DeepSeek Harness desktop 0.4.0-rc.1 (main conversations) | **Step-boundary delivery**: inject for the next step while running, steering at turn-stopping, idle wake-up; never stops the current generation | Repository root (`index.js`, `client.js`) |
 | **ChatGPT browser extension** | Chrome / Edge (Chromium) on `chatgpt.com` | **Continue after the answer ends**: ideas are recorded while ChatGPT answers; once the answer finishes the extension submits the update automatically | [`chatgpt-extension/`](chatgpt-extension/README.md) |
 | **ChatGPT desktop launcher (Windows)** | Official ChatGPT / Codex desktop app | Injects the same overlay and end-of-answer continuation through a loopback CDP endpoint; app files are not modified | [`chatgpt-desktop/`](chatgpt-desktop/README.md) |
 
@@ -32,7 +32,7 @@ Inspiration Board is an open-source project that turns a new idea — had while 
 ### Requirements
 
 - Node.js 20+ only for tests or building the package.
-- **Component A (DSH)**: DSH Desktop `0.3.0-rc.5` (tested) or a compatible version in `engines.dsh` (`^0.3.0-rc.5`); a main-conversation Agent with tool calling.
+- **Component A (DSH)**: DSH Desktop `0.4.0-rc.1` (tested) or a compatible version in `engines.dsh` (`^0.4.0-rc.1`); a main-conversation Agent with tool calling.
 - **Component B (ChatGPT)**: a Chromium desktop browser (Chrome / Edge) with access to `https://chatgpt.com`.
 
 ### Component A: DSH Desktop plugin
@@ -61,7 +61,7 @@ npm test
 npm pack
 ```
 
-`npm pack` produces `dsh-inspiration-board-1.0.0.tgz`; `prepack` runs syntax checks and all tests. Extract it and choose `package/` in the plugin installer.
+`npm pack` produces `dsh-inspiration-board-1.0.1.tgz`; `prepack` runs syntax checks and all tests. Extract it and choose `package/` in the plugin installer.
 
 ### Component B: ChatGPT browser extension
 
@@ -160,6 +160,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for event flow and state machin
 
 - The self-contained Node tests can be repeated locally or in any CI (`npm test`, Node 20+).
 - In the author’s environment (DSH Desktop 0.3.0-rc.5), the plugin was installed and enabled at runtime, the `inspiration_board` tool read and wrote cards successfully, and the three client slots `inspiration-board.controls`, `inspiration-update`, and `inspiration-board.panel` were inspected as `active`. A real inspiration was also sent through the UI and arrived as a step-boundary update in the AI context.
+- On DSH Desktop 0.4.0-rc.1 the plugin was confirmed enabled at runtime, the `inspiration_board` tool executed, and the three client slots `inspiration-board.controls`, `inspiration-update`, and `inspiration-board.panel` were `active`. Live UI delivery uses the same extension points and was not separately re-tested end-to-end as a live message on this release.
 - The attachment update was exercised in the real DSH Desktop window: a 360×180 PNG and a 90-byte UTF-8 text file were uploaded from the task-card panel; both attachment cards and the image thumbnail rendered, and the task update reached the AI context with image and file blocks. Saving the text attachment produced a byte-identical SHA-256. Deleting the test inspiration returned the timeline to zero. The composer attachment path is covered by automated tests and was not separately exercised as a live message.
 - **ChatGPT extension**: `core.js` card model/prompt generation/manifest resources are covered by Node tests; `content.js` passed syntax checks and code review. **The author’s environment cannot sign in to a live ChatGPT page, so DOM injection and automatic sending have not been verified end-to-end on live chatgpt.com.** Different ChatGPT versions, themes, languages, or redesigns may affect auto-send; use the panel’s copy/manual fallback on failure and report issues with reproduction details.
 - **ChatGPT desktop**: target selection, waiting, and CDP registration/evaluation are covered with a mock CDP service; AUMID discovery logic and compilation of the Windows COM activation type were exercised. **The authoring environment does not have the real ChatGPT Windows desktop app installed and signed in, so this adapter has not been exercised end-to-end in a live desktop window.** Desktop routes, DOM, or single-instance activation may change between versions; the copy/send-now fallback remains available.
@@ -167,7 +168,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for event flow and state machin
 
 ## Known limitations
 
-- **DSH plugin** uses DSH 0.3.0-rc.5 extension points (`slots`, `uiConversation.events`, `ctx.commands`, `ctx.sessionData`, `agent.inject/steer/turn-stopping`, etc.); future DSH releases may require adaptation. Task switching and card maintenance rely on the model following tool guidance; the delivered/applied status distinction makes that visible.
+- **DSH plugin** uses DSH 0.4.0-rc.1 extension points (`slots`, `uiConversation.events`, `ctx.commands`, `ctx.sessionData`, `agent.inject/steer/turn-stopping`, etc.); future DSH releases may require adaptation. Task switching and card maintenance rely on the model following tool guidance; the delivered/applied status distinction makes that visible.
 - **ChatGPT extension** is not same-turn injection: ChatGPT’s web app exposes no such public interface, so it continues after the current answer ends, and the update appears as a normal user message. Task-card fields are user-maintained (ChatGPT cannot call the extension’s tool to write fields back). Auto-send depends on DOM selectors and may break after a redesign. Chromium desktop only; manually loaded in developer mode; not on the Chrome Web Store.
 - **DSH attachment scope**: image formats and admission limits come from DSH’s own attachment support (by default PNG / JPEG / WebP / GIF, subject to per-image byte, pixel, and image-batch limits). Other files are stored byte-for-byte with no type whitelist. Each inspiration holds at most 20 attachments. To keep one model request bounded, a single task update carries at most the 16 most recent images and 48 files; all remaining active attachments stay in the task card and are listed by name. Attachment objects stay on this machine and DSH does not garbage-collect them automatically; withdrawing, deleting, or removing only drops the reference and stops delivery.
 - Inspiration input on the ChatGPT extension remains plain text only.

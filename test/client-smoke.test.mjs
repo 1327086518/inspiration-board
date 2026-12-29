@@ -75,7 +75,7 @@ const plugin = capturedModule.factory((id) => {
 assert.ok(Array.isArray(plugin.inject))
 assert.ok(plugin.inject.includes('slots'))
 assert.ok(plugin.inject.includes('conversation'))
-assert.ok(plugin.inject.includes('remote.commands'))
+assert.ok(plugin.inject.includes('remote:commands'))
 assert.ok(plugin.inject.includes('fileUpload'))
 
 const components = new Map()

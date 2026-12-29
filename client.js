@@ -1760,7 +1760,7 @@ window.__ModuleLoader__.load({
 `
 
     return {
-      inject: ['slots', 'sessions', 'conversation', 'locale', 'uiConversation', 'remote', 'remote.commands', 'fileUpload'],
+      inject: ['slots', 'sessions', 'conversation', 'locale', 'uiConversation', 'remote', 'remote:commands', 'fileUpload'],
       apply(ctx) {
         const locale = ctx.get('locale')
         localeApi = locale || null

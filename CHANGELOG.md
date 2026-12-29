@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- DSH Desktop 0.4.0-rc.1 compatibility (1.0.1): raise `engines.dsh` from `^0.3.0-rc.5` to
+  `^0.4.0-rc.1`, and migrate the Client `inject` key from `remote.commands` to `remote:commands`
+  (the `ctx.remote.commands.execute` property call is unchanged).
+
 ### Added
 
 - DSH attachments for inspirations: upload images and ordinary files directly from the task-card
